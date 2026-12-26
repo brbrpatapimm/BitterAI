@@ -107,16 +107,16 @@ export class SemanticStuckDetector {
     if (n >= 4) {
       const [a1, b1, a2, b2] = this.actionFingerprints.slice(n - 4);
       if (a1 === a2 && b1 === b2 && a1 !== b1) {
-        const isEditVerifyPair =
-          (/^(?:edit_file|write_file):/.test(a1) && /^(?:run_command|run_verification):/.test(b1)) ||
+        const isEditVerifyOrCoEditPair =
+          (/^(?:edit_file|write_file):/.test(a1) && /^(?:run_command|run_verification|edit_file|write_file):/.test(b1)) ||
           (/^(?:run_command|run_verification):/.test(a1) && /^(?:edit_file|write_file):/.test(b1));
         const hasTripleCycle =
           n >= 6 &&
           this.actionFingerprints[n - 6] === a1 &&
           this.actionFingerprints[n - 5] === b1;
-        // Normal 2-iteration TDD (edit -> test -> edit -> test) is healthy forward progress;
-        // only flag edit/verify oscillation after 3 consecutive identical alternating cycles (A-B-A-B-A-B).
-        if (!isEditVerifyPair || hasTripleCycle) {
+        // Normal 2-iteration TDD (edit -> test -> edit -> test) or source+test co-editing
+        // is healthy forward progress; only flag after 3 consecutive identical cycles (A-B-A-B-A-B).
+        if (!isEditVerifyOrCoEditPair || hasTripleCycle) {
           this.pivotsIssued += 1;
           return {
             stuck: true, kind: "oscillation_ab_loop", severity: "pivot",
