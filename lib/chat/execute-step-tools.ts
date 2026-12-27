@@ -108,14 +108,29 @@ export async function executeStepTools(context: ExecuteStepToolsInput) {
         ? { ...rawCall, name: canonicalToolName }
         : rawCall;
     if (!isToolAllowedForTurn(call.name, allowedAgentToolNames, agentPrefs.localOnlyPrivacyMode)) {
+      const errorMsg = `Tool "${call.name}" is not authorized in this turn.`;
       toolStep.blockedCallsInStep += 1;
+      traceRecorder.recordTool({
+        name: call.name,
+        ok: false,
+        durationMs: 0,
+        error: errorMsg,
+      });
+      send("tool_call", {
+        id: call.id,
+        name: call.name,
+        path: "blocked: unauthorized tool",
+        status: "blocked",
+        blocked: true,
+        error: errorMsg,
+      });
       chatMessages.push({
         role: "tool",
         tool_call_id: call.id,
         content: JSON.stringify({
           ok: false,
           blocked: true,
-          error: `Tool "${call.name}" is not authorized in this turn.`,
+          error: errorMsg,
         }),
       });
       continue;
@@ -136,13 +151,28 @@ export async function executeStepTools(context: ExecuteStepToolsInput) {
         ) {
           args = parsedRes.value as Record<string, unknown>;
         } else {
+          const errorMsg = `Malformed or truncated JSON arguments for "${call.name}". Retry with valid JSON or smaller parameter chunks.`;
           toolStep.blockedCallsInStep += 1;
+          traceRecorder.recordTool({
+            name: call.name,
+            ok: false,
+            durationMs: Date.now() - toolStartedAt,
+            error: errorMsg,
+          });
+          send("tool_call", {
+            id: call.id,
+            name: call.name,
+            path: "malformed tool arguments",
+            status: "error",
+            blocked: false,
+            error: errorMsg,
+          });
           chatMessages.push({
             role: "tool",
             tool_call_id: call.id,
             content: JSON.stringify({
               ok: false,
-              error: `Malformed or truncated JSON arguments for "${call.name}". Retry with valid JSON or smaller parameter chunks.`,
+              error: errorMsg,
             }),
           });
           return { action: "continue" as const };
@@ -171,9 +201,21 @@ export async function executeStepTools(context: ExecuteStepToolsInput) {
           toolTurn.unrecoveredLoopBreaker = true;
         }
         toolStep.blockedCallsInStep += 1;
+        traceRecorder.recordTool({
+          name: call.name,
+          ok: false,
+          durationMs: Date.now() - toolStartedAt,
+          error: loopCheck.message || loopCheck.reason,
+          target: resolvedLoopPath,
+        });
         send("tool_call", {
+          id: call.id,
           name: call.name,
           path: typeof args.path === "string" ? args.path : "blocked by loop breaker",
+          status: "blocked",
+          blocked: true,
+          reason: loopCheck.reason,
+          error: loopCheck.message,
         });
         chatMessages.push({
           role: "tool",
@@ -200,9 +242,22 @@ export async function executeStepTools(context: ExecuteStepToolsInput) {
     if (!policyCheck.allowed) {
       toolStep.blockedCallsInStep += 1;
       traceRecorder.recordGuard(`instruction_blocked:${call.name}`);
+      traceRecorder.recordTool({
+        name: call.name,
+        ok: false,
+        durationMs: Date.now() - toolStartedAt,
+        error: policyCheck.reason,
+        target: policyCheck.target,
+      });
       send("tool_call", {
+        id: call.id,
         name: call.name,
         path: policyCheck.target || "blocked by user instruction",
+        status: "blocked",
+        blocked: true,
+        policy: "instruction_constraint",
+        ...(policyCheck.policyEventId ? { policyEventId: policyCheck.policyEventId } : {}),
+        error: policyCheck.reason,
       });
       chatMessages.push({
         role: "tool",
@@ -217,11 +272,71 @@ export async function executeStepTools(context: ExecuteStepToolsInput) {
       });
       continue;
     }
-    const execution = resolveToolHandler(call.name, mcpBindingMap.has(call.name))({ ...context, args, call, pendingSystemNudges });
+    let capturedToolCallMeta: Record<string, unknown> | null = null;
+    let emittedTerminalToolCall = false;
+    const emitToolCallOnce = (payload: Record<string, unknown>) => {
+      if (emittedTerminalToolCall) return;
+      emittedTerminalToolCall = true;
+      const resolvedPath =
+        typeof payload.path === "string" && payload.path
+          ? payload.path
+          : typeof capturedToolCallMeta?.path === "string" && capturedToolCallMeta.path
+            ? capturedToolCallMeta.path
+            : undefined;
+      send("tool_call", {
+        ...(capturedToolCallMeta ?? {}),
+        ...payload,
+        id: call.id,
+        name: call.name,
+        ...(resolvedPath !== undefined ? { path: resolvedPath } : {}),
+      });
+    };
+    const toolSend: typeof send = (event, data) => {
+      if (event === "tool_call") {
+        capturedToolCallMeta = {
+          ...(capturedToolCallMeta ?? {}),
+          ...(data as Record<string, unknown>),
+        };
+        return;
+      }
+      send(event, data);
+    };
+    const execution = resolveToolHandler(call.name, mcpBindingMap.has(call.name))({
+      ...context,
+      send: toolSend,
+      args,
+      call,
+      pendingSystemNudges,
+    });
     const toolResult = execution instanceof Promise ? await execution : execution;
-    if (toolResult === "continue") continue;
-    if (toolResult === "break") break;
-    if (toolResult === "return") return { action: "return" as const };
+    const flushCapturedOnEarlyExit = () => {
+      if (!capturedToolCallMeta) return;
+      const metaBlocked = Boolean(capturedToolCallMeta.blocked);
+      const metaStatus =
+        capturedToolCallMeta.status === "ok" ||
+        capturedToolCallMeta.status === "error" ||
+        capturedToolCallMeta.status === "blocked"
+          ? capturedToolCallMeta.status
+          : metaBlocked
+            ? "blocked"
+            : "ok";
+      emitToolCallOnce({
+        status: metaStatus,
+        blocked: metaBlocked,
+      });
+    };
+    if (toolResult === "continue") {
+      flushCapturedOnEarlyExit();
+      continue;
+    }
+    if (toolResult === "break") {
+      flushCapturedOnEarlyExit();
+      break;
+    }
+    if (toolResult === "return") {
+      flushCapturedOnEarlyExit();
+      return { action: "return" as const };
+    }
 
     // PostToolUse Self-Healing Hook: attach deterministic `suggestedRecovery` pivot hints
     // whenever a tool fails or hits a known Windows/tray/CDP/search/editor snag.
@@ -255,19 +370,36 @@ export async function executeStepTools(context: ExecuteStepToolsInput) {
             }
             const exitCode =
               typeof parsedToolObj.exitCode === "number" ? parsedToolObj.exitCode : undefined;
+            const isBlocked = Boolean(parsedToolObj.blocked);
             const toolOk =
               parsedToolObj.ok !== false &&
+              parsedToolObj.applied !== false &&
               !parsedToolObj.error &&
-              !parsedToolObj.blocked &&
+              !isBlocked &&
               (exitCode === undefined || exitCode === 0);
+            const errorText = !toolOk
+              ? String(parsedToolObj.error || (exitCode !== undefined ? `exitCode=${exitCode}` : "failed"))
+              : undefined;
+            const policyEventId =
+              typeof parsedToolObj.policyEventId === "string"
+                ? parsedToolObj.policyEventId
+                : undefined;
             traceRecorder.recordTool({
               name: call.name,
               ok: toolOk,
               durationMs: Date.now() - toolStartedAt,
-              error: !toolOk
-                ? String(parsedToolObj.error || (exitCode !== undefined ? `exitCode=${exitCode}` : "failed"))
-                : undefined,
+              error: errorText,
               target: targetHint,
+            });
+            emitToolCallOnce({
+              path:
+                typeof capturedToolCallMeta?.path === "string" && capturedToolCallMeta.path
+                  ? capturedToolCallMeta.path
+                  : targetHint,
+              status: toolOk ? "ok" : isBlocked ? "blocked" : "error",
+              blocked: isBlocked,
+              ...(policyEventId ? { policyEventId } : {}),
+              ...(errorText ? { error: errorText } : {}),
             });
           }
         } catch {
@@ -277,6 +409,14 @@ export async function executeStepTools(context: ExecuteStepToolsInput) {
             durationMs: Date.now() - toolStartedAt,
             target: targetHint,
           });
+          emitToolCallOnce({
+            path:
+              typeof capturedToolCallMeta?.path === "string" && capturedToolCallMeta.path
+                ? capturedToolCallMeta.path
+                : targetHint,
+            status: "ok",
+            blocked: false,
+          });
         }
       } else {
         traceRecorder.recordTool({
@@ -284,6 +424,14 @@ export async function executeStepTools(context: ExecuteStepToolsInput) {
           ok: true,
           durationMs: Date.now() - toolStartedAt,
           target: targetHint,
+        });
+        emitToolCallOnce({
+          path:
+            typeof capturedToolCallMeta?.path === "string" && capturedToolCallMeta.path
+              ? capturedToolCallMeta.path
+              : targetHint,
+          status: "ok",
+          blocked: false,
         });
       }
       return { targetHint };

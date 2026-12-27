@@ -149,9 +149,13 @@ export async function handleBatchEditFiles(
 
   toolsUsed.push("batch_edit_files");
   send("tool_call", {
+    id: call.id,
     name: "batch_edit_files",
     count: operations.length,
     path: operations.map((o) => o.path).slice(0, 3).join(", "),
+    status: res.ok && res.applied.length > 0 ? "ok" : "error",
+    blocked: false,
+    ...(!res.ok || res.applied.length === 0 ? { error: res.error || "Batch edit failed" } : {}),
   });
 
   if (res.ok && res.applied.length > 0) {
