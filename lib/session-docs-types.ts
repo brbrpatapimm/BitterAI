@@ -1,3 +1,9 @@
+import type {
+  SessionMemoryMode,
+  SessionMemoryProjectionMeta,
+  SessionMemorySnapshot,
+} from "@/lib/session-memory/types";
+
 export type ManagedDocScope = "session" | "project" | "global";
 
 export type SessionDocKind = "task" | "plan" | "session";
@@ -26,6 +32,19 @@ export interface ManagedDocItem {
   editable: boolean;
   updatedAt: string | null;
   taskProgress?: TaskProgress;
+  legacyCustom?: boolean;
+  sessionMemoryMeta?: {
+    revision: number;
+    generation: number;
+    mode: SessionMemoryMode;
+    activeCount: number;
+    totalActiveCodePoints: number;
+    available: boolean;
+    unavailableReason?: string;
+    lastTurnId: string | null;
+    lastUpdatedAt: string | null;
+    lastProjection: SessionMemoryProjectionMeta | null;
+  };
 }
 
 export interface DocsSnapshot {
@@ -34,6 +53,8 @@ export interface DocsSnapshot {
   projectDocs: ManagedDocItem[];
   globalDocs: ManagedDocItem[];
   canCreateBitterMd: boolean;
+  sessionMemoryEnabled?: boolean;
+  sessionMemory?: SessionMemorySnapshot | null;
 }
 
 const CHECKBOX_RE = /^(\s*[-*]\s+)\[([ xX/])\]\s+(.+)$/;
