@@ -1,7 +1,6 @@
 import "server-only";
 
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
 import { getBitterDataDir } from "@/lib/mcp-store";
 
@@ -405,7 +404,7 @@ export function distillProceduralSkill(options: {
     };
   }
 
-  const rootSkillsDir = options.baseSkillsDir ?? path.join(os.homedir(), ".bitter-ai", "skills");
+  const rootSkillsDir = options.baseSkillsDir ?? path.join(getBitterDataDir(), "skills");
   const skillDir =
     effectiveStatus === "candidate"
       ? path.join(rootSkillsDir, ".candidates", slug)
