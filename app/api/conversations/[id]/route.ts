@@ -1,6 +1,9 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { resolveAuth } from "@/lib/auth";
+import { NO_WORKSPACE_NAMESPACE } from "@/lib/session-memory/scope";
+import { purgeSessionMemoryScope } from "@/lib/session-memory/store";
+import { isSessionMemoryEnabled } from "@/lib/session-memory/types";
 
 const updateConversationSchema = z.object({
   title: z.string().trim().min(1).max(120).optional(),
@@ -88,6 +91,15 @@ export async function DELETE(
   }
 
   const { id } = await context.params;
+  const { data: existingConv } = isSessionMemoryEnabled()
+    ? await auth.db
+        .from("conversations")
+        .select("id, workspace_id")
+        .eq("id", id)
+        .eq("user_id", auth.userId)
+        .maybeSingle()
+    : { data: null };
+
   const { error } = await auth.db
     .from("conversations")
     .delete()
@@ -96,6 +108,21 @@ export async function DELETE(
 
   if (error) {
     return NextResponse.json({ error: error.message }, { status: 500 });
+  }
+
+  if (isSessionMemoryEnabled() && existingConv) {
+    purgeSessionMemoryScope({
+      scope: {
+        ownerId: auth.userId,
+        workspaceId:
+          typeof existingConv.workspace_id === "string" && existingConv.workspace_id.trim()
+            ? existingConv.workspace_id.trim()
+            : NO_WORKSPACE_NAMESPACE,
+        conversationId: id,
+        lineageId: "root",
+      },
+      reason: "delete_chat",
+    });
   }
 
   return NextResponse.json({ ok: true });
