@@ -397,7 +397,7 @@ export function extractMustKeepFacts(messages: ChatCompressionMessage[]): MustKe
             });
           }
         }
-        if (CORRECTION_RE.test(normalizedClause) || isPmPref) {
+        if ((!isConstraint && CORRECTION_RE.test(normalizedClause)) || isPmPref) {
           if (isTemporaryOverrideClause(clause)) {
             // Still record as turn-scoped active correction (never persisted globally)
             const topic = detectCorrectionTopic(normalizedClause);

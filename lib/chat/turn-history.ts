@@ -4,6 +4,7 @@ import { stabilizeSystemPromptForPrefixCache } from "@/lib/context-compactor";
 import {
   forkSessionSnapshot,
   formatRecoveryStatusNotice,
+  isCompactionSummaryValid,
   readSessionRecoverySnapshot,
   reconcileSessionAfterRestart,
 } from "@/lib/chat/session-recovery";
@@ -32,10 +33,60 @@ interface PrepareChatHistoryInput {
 }
 
 export function prepareChatHistory({ historyRows, isLocalMode, message, systemPrompt, conversationId, recoveryDataDir }: PrepareChatHistoryInput) {
+  let recoveryNoticeBlock = "";
+  let persistedCompactionBlock = "";
+  const compactedIdSet = new Set<string>();
+  if (conversationId) {
+    try {
+      const { snapshot } = readSessionRecoverySnapshot(conversationId, recoveryDataDir);
+      const effectiveSnapshot =
+        snapshot &&
+        snapshot.pendingOperations.some(
+          (op) => op.status === "started" || op.status === "not_started"
+        )
+          ? reconcileSessionAfterRestart({
+              conversationId,
+              baseDataDir: recoveryDataDir,
+            }).snapshot
+          : snapshot;
+      if (effectiveSnapshot?.compactionBoundary && isCompactionSummaryValid(effectiveSnapshot.compactionBoundary)) {
+        const boundary = effectiveSnapshot.compactionBoundary;
+        persistedCompactionBlock = (boundary.summaryBlock ?? "").trim();
+        for (const cid of boundary.compactedMessageIds ?? []) {
+          if (cid) compactedIdSet.add(cid);
+        }
+      }
+      const notice = formatRecoveryStatusNotice(effectiveSnapshot);
+      if (notice) recoveryNoticeBlock = `\n\n${notice}`;
+    } catch {
+      // Non-fatal recovery snapshot read
+    }
+  }
+
+  const hasPersistedCompaction = Boolean(persistedCompactionBlock);
   const filteredHistory = [...(historyRows ?? [])]
     .reverse()
+    .filter((r) => {
+      if (hasPersistedCompaction && "id" in r && r.id && compactedIdSet.has(r.id)) {
+        return false;
+      }
+      return true;
+    })
     .filter((r) => r.role === "user" || r.role === "assistant")
     .filter((r) => {
+      if (hasPersistedCompaction) {
+        // Avoid duplicating /compact command and its persisted summary ack when boundary summary is injected once
+        if (r.role === "user" && /^\/compact\b/i.test((r.content || "").trim())) {
+          return false;
+        }
+        if (
+          r.role === "assistant" &&
+          /^Session context compacted \(/i.test((r.content || "").trim()) &&
+          /<must_keep_facts\b/i.test(r.content || "")
+        ) {
+          return false;
+        }
+      }
       if (r.role === "assistant") {
         const lower = r.content.toLowerCase();
         // Strip legacy cloud-refusal, obsolete confirmation-waiting, or stale read-only /plan refusals so the model doesn't mimic them
@@ -89,33 +140,15 @@ export function prepareChatHistory({ historyRows, isLocalMode, message, systemPr
         ].join("\n")
       : "";
 
-  let recoveryNoticeBlock = "";
-  if (conversationId) {
-    try {
-      const { snapshot } = readSessionRecoverySnapshot(conversationId, recoveryDataDir);
-      const effectiveSnapshot =
-        snapshot &&
-        snapshot.pendingOperations.some(
-          (op) => op.status === "started" || op.status === "not_started"
-        )
-          ? reconcileSessionAfterRestart({
-              conversationId,
-              baseDataDir: recoveryDataDir,
-            }).snapshot
-          : snapshot;
-      const notice = formatRecoveryStatusNotice(effectiveSnapshot);
-      if (notice) recoveryNoticeBlock = `\n\n${notice}`;
-    } catch {
-      // Non-fatal recovery snapshot read
-    }
-  }
-
   const stabilizedSystemPrompt = stabilizeSystemPromptForPrefixCache(
     systemPrompt + resumeCheckpointBlock + recoveryNoticeBlock
   ).prompt;
 
   const chatMessages: OpenAI.Chat.Completions.ChatCompletionMessageParam[] = [
     { role: "system", content: stabilizedSystemPrompt },
+    ...(persistedCompactionBlock
+      ? [{ role: "system" as const, content: persistedCompactionBlock }]
+      : []),
     ...filteredHistory,
   ];
 

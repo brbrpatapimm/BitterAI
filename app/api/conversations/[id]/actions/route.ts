@@ -7,6 +7,7 @@ import {
   validateRollbackPreviewScope,
 } from "@/lib/checkpoints";
 import { invalidateAcpSessionForConversation } from "@/lib/cli-provider-compat";
+import { clearSessionCompactionBoundary } from "@/lib/chat/session-recovery";
 import { fetchLiveModels, getClientForModel } from "@/lib/llm";
 import { isLocalDesktopRuntime } from "@/lib/local-fs";
 import { truncateLocalSessionMessages } from "@/lib/local-sessions";
@@ -98,6 +99,7 @@ export async function POST(
       .update({ updated_at: new Date().toISOString() })
       .eq("id", id);
     truncateLocalSessionMessages(id, 0);
+    clearSessionCompactionBoundary(id);
     await invalidateAcpSessionForConversation(id);
     return NextResponse.json({ ok: true, messages: [] });
   }
@@ -297,6 +299,7 @@ export async function POST(
       .eq("id", id);
 
     truncateLocalSessionMessages(id, keptMsgs.length);
+    clearSessionCompactionBoundary(id);
     const acpSessionReset = await invalidateAcpSessionForConversation(id);
 
     let fileRollback: Awaited<ReturnType<typeof rollbackConversationCheckpoints>> | undefined;
@@ -525,6 +528,7 @@ export async function POST(
       .eq("id", id);
 
     truncateLocalSessionMessages(id, 0);
+    clearSessionCompactionBoundary(id);
     await invalidateAcpSessionForConversation(id);
 
     return NextResponse.json({

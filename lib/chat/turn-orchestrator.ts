@@ -286,6 +286,9 @@ export async function runChatTurn(
             traceRecorder,
             send,
             toolTurn,
+            activeConversationId,
+            historyRows: prepared.historyRows,
+            isAcpModelWithoutSummarizer: !fastCompactModelId,
           });
 
     let segmentIndex = 0;
