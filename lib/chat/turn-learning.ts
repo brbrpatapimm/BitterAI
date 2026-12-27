@@ -4,6 +4,7 @@ import { reflectAndLearnFromTurn } from "@/lib/self-learning";
 import { readAgentPreferences } from "@/lib/agent-context";
 import { parseModelSelection } from "@/lib/models";
 import { getLearningPolicy } from "@/lib/learning/lesson-candidates-store";
+import { getEpisodicScopeGeneration } from "@/lib/memory/episodic";
 import { runPostTurnStructuredLessonExtraction } from "@/lib/learning/small-model-runner";
 import { mapOutcomeToLegacyTrace } from "@/lib/chat/turn-outcome/decision";
 import type { TurnCompletionOutcome } from "@/lib/prompt-queue";
@@ -77,12 +78,14 @@ export function learnFromChatTurn({
       const learningPolicy = ownerId
         ? getLearningPolicy({ ownerId, workspaceScope })
         : null;
+      const episodicScopeGeneration = getEpisodicScopeGeneration(workspaceScope);
 
       reflectAndLearnFromTurn(finalTrace, {
         userMessage: message,
         assistantReply: finalContentText,
         previousTurnSkills: prevSkillNames,
         cwd: isLocalMode ? localCwd : undefined,
+        expectedScopeGeneration: episodicScopeGeneration,
         autoMemoryEnabled:
           agentPrefs.autoMemoryEnabled &&
           (learningPolicy ? learningPolicy.autoMemoryEnabled && learningPolicy.allowWrite && !learningPolicy.frozen : true),

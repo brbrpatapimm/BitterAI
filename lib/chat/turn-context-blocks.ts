@@ -8,10 +8,10 @@ import { buildTieredProjectDocsContext } from "@/lib/project-docs-index";
 import { buildDynamicSessionDocsBlock } from "@/lib/session-docs";
 import {
   buildUnifiedInstructionStateFromMessages,
-  filterRecalledMemoryBlockByInstructionState,
   isUnifiedInstructionStateEnabled,
   projectMandatoryPromptBlock,
 } from "@/lib/instructions/state";
+import { resolveAllMemoryBlocksAgainstInstructions } from "@/lib/memory/conflict-resolver";
 
 interface LoadTurnContextBlocksInput {
   liveCatalog: { models: import("@/lib/models").AvailableModel[]; live: boolean; };
@@ -65,7 +65,7 @@ export function loadTurnContextBlocks({
   const workspaceMemoryScope = rawWorkspaceScope
     ? canonicalWorkspaceEpisodicScope(rawWorkspaceScope)
     : "global";
-  const relevantHabits =
+  const rawRelevantHabits =
     isLocalMode && agentPrefs.autoMemoryEnabled
       ? buildRelevantHabitsPromptBlock({
         cwd: localCwd,
@@ -74,9 +74,9 @@ export function loadTurnContextBlocks({
         toolProfile: classifiedToolProfile,
       })
       : { promptBlock: "", activeCount: 0, candidateCount: 0, ambiguousLegacyHabits: [] };
-  const dynamicSessionStateBlock =
+  const rawDynamicSessionStateBlock =
     isLocalMode && conversationId ? buildDynamicSessionDocsBlock(conversationId) : "";
-  const autoMemoryBlock = buildAutoMemoryPromptBlock(rawWorkspaceScope || undefined);
+  const rawAutoMemoryBlock = buildAutoMemoryPromptBlock(rawWorkspaceScope || undefined);
   const bitterMemoryBlock = buildBitterMemoryPromptBlock();
   const rawEpisodicMemoryRecall =
     agentPrefs.autoMemoryEnabled && message.trim()
@@ -97,13 +97,24 @@ export function loadTurnContextBlocks({
         branchId: "main",
       })
     : undefined;
-  const filteredRecall = instructionState
-    ? filterRecalledMemoryBlockByInstructionState(rawEpisodicMemoryRecall.block, instructionState)
-    : { block: rawEpisodicMemoryRecall.block, filteredCount: 0 };
+  const resolvedBlocks = resolveAllMemoryBlocksAgainstInstructions({
+    state: instructionState,
+    episodicBlock: rawEpisodicMemoryRecall.block,
+    habitsBlock: rawRelevantHabits.promptBlock,
+    autoMemoryBlock: rawAutoMemoryBlock,
+    repoBriefBlock: "",
+    sessionDocsBlock: rawDynamicSessionStateBlock,
+  });
   const episodicMemoryRecall = {
-    block: filteredRecall.block,
-    count: Math.max(0, rawEpisodicMemoryRecall.count - filteredRecall.filteredCount),
+    block: resolvedBlocks.episodicBlock,
+    count: resolvedBlocks.episodicBlock ? rawEpisodicMemoryRecall.count : 0,
   };
+  const relevantHabits = {
+    ...rawRelevantHabits,
+    promptBlock: resolvedBlocks.habitsBlock,
+  };
+  const autoMemoryBlock = resolvedBlocks.autoMemoryBlock;
+  const dynamicSessionStateBlock = resolvedBlocks.sessionDocsBlock;
   const instructionStateBlock = instructionState
     ? projectMandatoryPromptBlock(instructionState)
     : "";
