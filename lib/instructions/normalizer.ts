@@ -57,6 +57,18 @@ const INFORMAL_WORD_REPLACEMENTS: Array<{ re: RegExp; to: string }> = [
   { re: /\btdk\b/gi, to: "tidak" },
   { re: /\bdl\b/gi, to: "dulu" },
   { re: /\bberkas\b/gi, to: "file" },
+  { re: /\bmengubah\b/gi, to: "ubah" },
+  { re: /\bmengedit\b/gi, to: "edit" },
+  { re: /\bmenyentuh\b/gi, to: "sentuh" },
+  { re: /\bmenulis\b/gi, to: "tulis" },
+  { re: /\bmenghapus\b/gi, to: "hapus" },
+  { re: /\bmembuat\b/gi, to: "buat" },
+  { re: /\bmengutip\b/gi, to: "kutip" },
+  { re: /\bmemasang\b/gi, to: "pasang" },
+  { re: /\bmenginstal\b/gi, to: "instal" },
+  { re: /\bmembuka\b/gi, to: "buka" },
+  { re: /\bmengirim\b/gi, to: "kirim" },
+  { re: /\bdiedit\b/gi, to: "edit" },
 ];
 
 export function isInformalNormalizerEnabled(): boolean {
@@ -152,10 +164,39 @@ export function isInformalProhibitionClause(clause: string): boolean {
   return (
     /\b(?:do\s+not|don't|never|jangan|dilarang|must\s+not|forbidden)\b/i.test(norm) ||
     /\btidak\s+(?:usah|perlu|boleh)\s+(?:di)?(?:edit|ubah|sentuh|touch|modify|tulis|write|coding|ganti|hapus|delete|push|deploy|overwrite)\b/i.test(norm) ||
-    /\bbelum\s+usah\s+(?:di)?(?:edit|ubah|sentuh|coding|tulis|write|push|deploy)\b/i.test(norm) ||
+    /\bbelum\s+(?:usah|boleh|diizinkan)\s+(?:di)?(?:edit|ubah|sentuh|coding|tulis|write|push|deploy|hapus|delete|buat|create)\b/i.test(norm) ||
+    /\b(?:not\s+allowed\s+to|cannot|do\s+not)\s+(?:edit|modify|write|delete|push|deploy)\b.{0,30}\byet\b/i.test(norm) ||
+    /\bno\s+edits?\s+yet\b/i.test(norm) ||
     /\b(?:leave|biarkan)\s+.{1,120}\s+(?:untouched|tidak\s+diubah|apa\s+adanya)\b/i.test(norm) ||
     /\b(?:jangan\s+sampai|do\s+not\s+let|don't\s+let)\s+(?:.+?\s+)?(?:overwrite|tertimpa|diubah|terhapus)\b/i.test(norm) ||
-    /\b(?:tanpa|without)\s+(?:edit|editing|mutasi|mutation|tulis|write|writing|perubahan|ubah)\b/i.test(norm)
+    /\b(?:tanpa|without)\s+(?:edit|editing|mutasi|mutation|tulis|write|writing|perubahan|ubah|push|deploy|publish|commit|instal(?:asi)?|install(?:ing)?|jaringan|network|akses\s+luar)\b/i.test(norm)
+  );
+}
+
+/**
+ * True when a prohibition explicitly marks itself permanent so a later
+ * implementation go-ahead may not lift it.
+ */
+export function isPermanentRestrictionClause(clause: string): boolean {
+  const norm = normalizeInformalDirectiveText(clause).analysisText;
+  return /\b(?:permanen|permanent|permanently|selamanya|forever|tetap\s+dilarang|sepanjang\s+sesi)\b/i.test(norm);
+}
+
+/**
+ * True when a user clause explicitly grants a global edit or implementation
+ * go-ahead (never matches prohibitions, questions, or meta-quotes).
+ */
+export function isImplementationGoAheadClause(clause: string): boolean {
+  if (classifyClauseSpeechAct(clause) !== "directive") return false;
+  const norm = normalizeInformalDirectiveText(clause).analysisText;
+  if (/\b(?:jangan|dilarang|belum|tidak|sampai|hingga|sebelum|do\s+not|don't|never|until|before|not\s+yet)\b/i.test(norm)) {
+    return false;
+  }
+  return (
+    /\b(?:sekarang|silakan|silahkan|mulai)\s+(?:boleh\s+|bisa\s+|silakan\s+|lanjut\s+)?(?:edit|ubah|implementasi(?:kan)?|terapkan|perbaiki|audit\s+dan\s+perbaiki|kerjakan|coding)\b/i.test(norm) ||
+    /\b(?:boleh|sudah\s+boleh|bebas)\s+(?:di)?(?:edit|ubah|implementasi(?:kan)?)\b/i.test(norm) ||
+    /\b(?:now|please\s+now)\s+(?:go\s+ahead\s+and\s+|you\s+may\s+)?(?:implement|edit|modify|apply|fix|code)\b/i.test(norm) ||
+    /\b(?:go\s+ahead\s+and|you\s+may\s+now|you\s+can\s+now|allowed\s+to)\s+(?:edit|modify|implement|apply|fix)\b/i.test(norm)
   );
 }
 

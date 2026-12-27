@@ -221,10 +221,13 @@ export function reduceInstructionEvents(
     }
 
     if (ev.operation === "revoke") {
+      const exactOnly = ev.topic === "exact_target_only";
       for (const [id, cur] of Array.from(activeConstraints.entries())) {
-        const targetMatches =
-          (ev.target?.type === "workspace" && ev.target.key === "*") ||
-          sameTarget(cur.target, ev.target);
+        if (exactOnly && cur.topic === "permanent") continue;
+        const targetMatches = exactOnly
+          ? sameTarget(cur.target, ev.target)
+          : (ev.target?.type === "workspace" && ev.target.key === "*") ||
+            sameTarget(cur.target, ev.target);
         if (targetMatches && sameAction(cur.action, ev.action)) {
           activeConstraints.delete(id);
           revokedIds.add(id);
@@ -399,6 +402,9 @@ function mapTarget(fact: MustKeepFact): InstructionTarget | undefined {
   if (fact.target && (fact.targetKind === "file" || fact.targetKind === "folder")) {
     return { type: fact.targetKind, key: normalizeTargetKey({ type: fact.targetKind, key: fact.target }) };
   }
+  if (fact.target && fact.targetKind === "topic") {
+    return { type: "topic", key: normalizeTargetKey({ type: "topic", key: fact.target }) };
+  }
   return { type: "workspace", key: "*" };
 }
 
@@ -514,6 +520,7 @@ export function buildInstructionEventsFromMessages(
           operation: f.needsClarification ? "clarify" : "add",
           action: mapOperationToAction(f.operation),
           target: mapTarget(f),
+          topic: f.permanent ? "permanent" : undefined,
           lifetime: "conversation",
           effect: "deny",
           safeValue: f.text.slice(0, 220),
@@ -521,6 +528,7 @@ export function buildInstructionEventsFromMessages(
           version: 1,
         });
         if (typeof f.supersededByTurn === "number") {
+          const isExactGlobalEditLift = f.targetKind === "global" && f.operation === "edit";
           events.push({
             id: `${baseId}:revoke`,
             ownerKey: scope.ownerKey,
@@ -535,6 +543,7 @@ export function buildInstructionEventsFromMessages(
             operation: "revoke",
             action: mapOperationToAction(f.operation),
             target: mapTarget(f),
+            topic: isExactGlobalEditLift ? "exact_target_only" : undefined,
             lifetime: "conversation",
             confidence: "explicit",
             version: 1,
@@ -555,6 +564,7 @@ export function buildInstructionEventsFromMessages(
           operation: f.needsClarification ? "clarify" : "add",
           action: mapOperationToAction(f.operation),
           target: mapTarget(f),
+          topic: f.permanent ? "permanent" : undefined,
           lifetime: "conversation",
           effect: "deny",
           safeValue: f.text.slice(0, 220),

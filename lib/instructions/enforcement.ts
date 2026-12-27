@@ -20,6 +20,11 @@ function normalizePathForCompare(raw: string): string {
   return normalizeWorkspaceRelativePath(raw).replace(/^[a-z]:\//i, "");
 }
 
+const PUBLIC_TEST_FILE_RE =
+  /(?:^|\/)(?:publik|public)(?:[._-](?:test|spec))?\.(?:[cm]?[jt]sx?|py|go|rs)$|\.(?:publik|public)\.(?:test|spec)\.[a-z0-9]+$/i;
+const STATUS_DOC_FILE_RE =
+  /(?:^|\/)(?:status|progress|ringkasan|summary)(?:[._-][a-z0-9_-]+)?\.(?:md|txt)$/i;
+
 function targetMatchesRule(candidatePath: string, ruleType: string, ruleKey: string): boolean {
   if (ruleType === "workspace" && ruleKey === "*") return true;
   const cand = normalizePathForCompare(candidatePath);
@@ -32,6 +37,10 @@ function targetMatchesRule(candidatePath: string, ruleType: string, ruleKey: str
     const prefix = key.endsWith("/") ? key : `${key}/`;
     // Segment-safe prefix check: "src/ui/" matches "src/ui/a.ts", NOT "src/ui-new/a.ts".
     return cand === prefix.slice(0, -1) || cand.startsWith(prefix);
+  }
+  if (ruleType === "topic") {
+    if (key === "public_tests") return PUBLIC_TEST_FILE_RE.test(cand);
+    if (key === "status_doc") return STATUS_DOC_FILE_RE.test(cand);
   }
   return false;
 }
