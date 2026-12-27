@@ -92,6 +92,20 @@ export function useManagedDocs(params: {
     };
   }, [fetchDocs, refreshSignal]);
 
+  React.useEffect(() => {
+    if (typeof window === "undefined") return;
+    const onMemoryUpdated = (event: Event) => {
+      const detail = (event as CustomEvent<{ conversationId?: string }>).detail;
+      if (detail?.conversationId && detail.conversationId === activeConvRef.current) {
+        void fetchDocs();
+      }
+    };
+    window.addEventListener("bitter:session_memory_updated", onMemoryUpdated);
+    return () => {
+      window.removeEventListener("bitter:session_memory_updated", onMemoryUpdated);
+    };
+  }, [fetchDocs]);
+
   const saveDoc = React.useCallback(
     async (docId: string, content: string): Promise<{ ok: boolean; error?: string }> => {
       const targetConv = conversationId ?? null;

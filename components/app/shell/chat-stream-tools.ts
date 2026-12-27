@@ -58,6 +58,21 @@ export function createToolEvents(effects: ChatStreamEffects, run: StreamRun): Re
         }));
       }
     },
+    session_memory_updated(payload) {
+      if (typeof window === "undefined" || !payload || typeof payload !== "object") return;
+      const ev = payload as Record<string, unknown>;
+      if (typeof ev.conversationId !== "string" || !ev.conversationId.trim()) return;
+      window.dispatchEvent(
+        new CustomEvent("bitter:session_memory_updated", {
+          detail: {
+            conversationId: ev.conversationId,
+            revision: typeof ev.revision === "number" ? ev.revision : 0,
+            generation: typeof ev.generation === "number" ? ev.generation : 0,
+            changedCount: typeof ev.changedCount === "number" ? ev.changedCount : 0,
+          },
+        })
+      );
+    },
     ask_user(payload) {
       const qItem = payload as unknown as import("@/lib/types").UserQuestionItem;
       if (qItem && Array.isArray(qItem.questions) && qItem.questions.length > 0) {

@@ -37,6 +37,71 @@ interface LearnFromChatTurnInput {
   signal?: AbortSignal;
 }
 
+export interface CaptureTurnSessionMemoryInput {
+  auth?: PreparedChatTurn["auth"];
+  activeConversationId?: string;
+  activeWorkspaceId?: string;
+  learningWorkspaceScope?: string;
+  turnId: string;
+  sourceMessageId?: string;
+  message: string;
+  agentPrefs: PreparedChatTurn["agentPrefs"];
+  verificationEvidence?: import("@/lib/chat/turn-outcome/types").VerificationEvidence | null;
+  knownSecrets?: string[];
+  aborted?: boolean;
+  outcomeStatus?: "success" | "partial" | "error" | "aborted";
+  signal?: AbortSignal;
+  onUpdated?: (event: {
+    conversationId: string;
+    revision: number;
+    generation: number;
+    changedCount: number;
+  }) => void;
+}
+
+/**
+ * Captures explicit session decisions/receipts BEFORE SSE `done` so the UI
+ * receives `session_memory_updated` before `terminalEmitted` closes the stream.
+ * Always scopes to raw `activeWorkspaceId` (matching `/api/docs`, recall, and undo).
+ */
+export function captureTurnSessionMemory(input: CaptureTurnSessionMemoryInput): void {
+  try {
+    const ownerId = input.auth?.userId?.trim() || "";
+    const conversationId = input.activeConversationId?.trim() || "";
+    if (!isSessionMemoryEnabled() || !ownerId || !conversationId) return;
+    const policyScope = input.learningWorkspaceScope?.trim() || "global";
+    const smPolicy = getLearningPolicy({ ownerId, workspaceScope: policyScope });
+    const rawWorkspaceId = input.activeWorkspaceId?.trim() || NO_WORKSPACE_NAMESPACE;
+    captureSessionMemoryFromTurn({
+      scope: { ownerId, workspaceId: rawWorkspaceId, conversationId, lineageId: "root" },
+      rawUserMessage: input.message,
+      turnId: input.turnId,
+      sourceMessageId: input.sourceMessageId,
+      autoMemoryEnabled:
+        input.agentPrefs.autoMemoryEnabled &&
+        smPolicy.autoMemoryEnabled &&
+        smPolicy.allowWrite &&
+        !smPolicy.frozen,
+      frozen: smPolicy.frozen,
+      allowWrite: smPolicy.allowWrite,
+      aborted: Boolean(input.aborted) || Boolean(input.signal?.aborted) || input.outcomeStatus === "aborted",
+      outcomeStatus: input.outcomeStatus ?? "success",
+      verificationEvidence: input.verificationEvidence ?? null,
+      knownSecrets: input.knownSecrets,
+      isStillAuthorized: () => {
+        if (input.signal?.aborted) return false;
+        const freshPrefs = readAgentPreferences();
+        if (!freshPrefs.autoMemoryEnabled) return false;
+        const freshPolicy = getLearningPolicy({ ownerId, workspaceScope: policyScope });
+        return freshPolicy.autoMemoryEnabled && freshPolicy.allowWrite && !freshPolicy.frozen;
+      },
+      onUpdated: input.onUpdated,
+    });
+  } catch (err) {
+    reportSwallowedError("session-memory", "captureTurnSessionMemory", err);
+  }
+}
+
 export function learnFromChatTurn({
     turnProgress,
     toolTurn,
@@ -71,58 +136,6 @@ export function learnFromChatTurn({
       ...(turnOutcome && !turnOutcome.normal ? { errorSummary: turnOutcome.summary } : {}),
     });
     persistTurnTrace(finalTrace);
-    const ownerIdForSessionMem = auth?.userId?.trim() || "";
-    if (
-      isSessionMemoryEnabled() &&
-      ownerIdForSessionMem &&
-      finalTrace.conversationId
-    ) {
-      const smPolicy = getLearningPolicy({
-        ownerId: ownerIdForSessionMem,
-        workspaceScope: finalTrace.workspaceScope || "global",
-      });
-      captureSessionMemoryFromTurn({
-        scope: {
-          ownerId: ownerIdForSessionMem,
-          workspaceId:
-            finalTrace.workspaceScope && finalTrace.workspaceScope !== "global"
-              ? finalTrace.workspaceScope
-              : NO_WORKSPACE_NAMESPACE,
-          conversationId: finalTrace.conversationId,
-          lineageId: "root",
-        },
-        rawUserMessage: message,
-        turnId: finalTrace.turnId,
-        autoMemoryEnabled:
-          agentPrefs.autoMemoryEnabled &&
-          smPolicy.autoMemoryEnabled &&
-          smPolicy.allowWrite &&
-          !smPolicy.frozen,
-        frozen: smPolicy.frozen,
-        allowWrite: smPolicy.allowWrite,
-        aborted: Boolean(signal?.aborted) || legacyOutcome === "aborted",
-        outcomeStatus:
-          legacyOutcome === "aborted"
-            ? "aborted"
-            : legacyOutcome === "error"
-              ? "error"
-              : legacyOutcome === "partial"
-                ? "partial"
-                : "success",
-        verificationEvidence: toolTurn.verificationEvidence ?? null,
-        knownSecrets,
-        isStillAuthorized: () => {
-          if (signal?.aborted) return false;
-          const freshPrefs = readAgentPreferences();
-          if (!freshPrefs.autoMemoryEnabled) return false;
-          const freshPolicy = getLearningPolicy({
-            ownerId: ownerIdForSessionMem,
-            workspaceScope: finalTrace.workspaceScope || "global",
-          });
-          return freshPolicy.autoMemoryEnabled && freshPolicy.allowWrite && !freshPolicy.frozen;
-        },
-      });
-    }
     if (agentPrefs.autoMemoryEnabled && legacyOutcome !== "aborted" && !signal?.aborted && message.trim()) {
       const prevSkillsUsed = (historyRows ?? [])
         .slice(1)
