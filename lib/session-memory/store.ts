@@ -784,17 +784,26 @@ export function invalidateSessionMemoryEvidence(params: {
 export function invalidateSessionMemoryByTurnIds(params: {
   scope: StoreScopeInput;
   removedTurnIds: string[];
+  removedMessageIds?: string[];
   baseDataDir?: string;
 }): SessionMemoryApplyResult {
   const resolved = buildSessionMemoryScope(params.scope);
   if (!resolved.ok) return resolved;
-  const removedSet = new Set(params.removedTurnIds.filter(Boolean));
-  if (removedSet.size === 0) return readSessionMemory(params.scope, params.baseDataDir);
+  const removedTurnSet = new Set(params.removedTurnIds.filter(Boolean));
+  const removedMsgSet = new Set((params.removedMessageIds ?? []).filter(Boolean));
+  if (removedTurnSet.size === 0 && removedMsgSet.size === 0) {
+    return readSessionMemory(params.scope, params.baseDataDir);
+  }
   const dbPath = getSessionMemoryDbPath(params.baseDataDir);
   if (!fs.existsSync(dbPath)) return { ok: true, changedCount: 0, snapshot: makeEmptySnapshot(resolved.scopeKey) };
   const opened = openSessionMemoryDb({ baseDataDir: params.baseDataDir, createIfMissing: true });
   if (!opened.ok) return opened;
   const now = new Date().toISOString();
+  const isRemovedEntry = (e: SessionMemoryEntry): boolean =>
+    Boolean(
+      (e.sourceTurnId && removedTurnSet.has(e.sourceTurnId)) ||
+        (e.sourceMessageId && removedMsgSet.has(e.sourceMessageId))
+    );
   try {
     return withTransaction(opened.db, () => {
       const loaded = loadDocRow(opened.db, resolved.scope, resolved.scopeKey);
@@ -806,7 +815,7 @@ export function invalidateSessionMemoryByTurnIds(params: {
       for (const e of entries) {
         // Keep independent manual pins intact even across undo.
         if (e.source === "manual" && e.pinned) continue;
-        if (e.status === "active" && e.sourceTurnId && removedSet.has(e.sourceTurnId)) {
+        if (e.status === "active" && isRemovedEntry(e)) {
           e.status = "superseded";
           e.updatedAt = now;
           changed += 1;
@@ -814,11 +823,7 @@ export function invalidateSessionMemoryByTurnIds(params: {
         }
       }
       for (const e of entries) {
-        if (
-          restoredIds.has(e.id) &&
-          e.status === "superseded" &&
-          (!e.sourceTurnId || !removedSet.has(e.sourceTurnId))
-        ) {
+        if (restoredIds.has(e.id) && e.status === "superseded" && !isRemovedEntry(e)) {
           e.status = "active";
           e.updatedAt = now;
         }

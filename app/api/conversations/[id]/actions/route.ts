@@ -12,6 +12,13 @@ import { fetchLiveModels, getClientForModel } from "@/lib/llm";
 import { isLocalDesktopRuntime } from "@/lib/local-fs";
 import { truncateLocalSessionMessages } from "@/lib/local-sessions";
 import { resolveModelChain } from "@/lib/models";
+import { NO_WORKSPACE_NAMESPACE } from "@/lib/session-memory/scope";
+import {
+  invalidateSessionMemoryByTurnIds,
+  invalidateSessionMemoryEvidence,
+  purgeSessionMemoryScope,
+} from "@/lib/session-memory/store";
+import { isSessionMemoryEnabled } from "@/lib/session-memory/types";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -100,6 +107,20 @@ export async function POST(
       .eq("id", id);
     truncateLocalSessionMessages(id, 0);
     clearSessionCompactionBoundary(id);
+    if (isSessionMemoryEnabled()) {
+      purgeSessionMemoryScope({
+        scope: {
+          ownerId: auth.userId,
+          workspaceId:
+            typeof conv.workspace_id === "string" && conv.workspace_id.trim()
+              ? conv.workspace_id.trim()
+              : NO_WORKSPACE_NAMESPACE,
+          conversationId: id,
+          lineageId: "root",
+        },
+        reason: "clear_chat",
+      });
+    }
     await invalidateAcpSessionForConversation(id);
     return NextResponse.json({ ok: true, messages: [] });
   }
@@ -329,6 +350,31 @@ export async function POST(
       }
     }
 
+    if (isSessionMemoryEnabled() && removedIds.length > 0) {
+      const scope = {
+        ownerId: auth.userId,
+        workspaceId:
+          typeof conv.workspace_id === "string" && conv.workspace_id.trim()
+            ? conv.workspace_id.trim()
+            : NO_WORKSPACE_NAMESPACE,
+        conversationId: id,
+        lineageId: "root",
+      };
+      invalidateSessionMemoryByTurnIds({
+        scope,
+        removedTurnIds: removedIds,
+        removedMessageIds: removedIds,
+      });
+      if (
+        fileRollback &&
+        (fileRollback.rolledBackCheckpoints > 0 ||
+          fileRollbackStatus === "partial" ||
+          fileRollbackStatus === "failed")
+      ) {
+        invalidateSessionMemoryEvidence({ scope });
+      }
+    }
+
     return NextResponse.json({
       ok: true,
       messages: keptMsgs,
@@ -529,6 +575,20 @@ export async function POST(
 
     truncateLocalSessionMessages(id, 0);
     clearSessionCompactionBoundary(id);
+    if (isSessionMemoryEnabled()) {
+      purgeSessionMemoryScope({
+        scope: {
+          ownerId: auth.userId,
+          workspaceId:
+            typeof conv.workspace_id === "string" && conv.workspace_id.trim()
+              ? conv.workspace_id.trim()
+              : NO_WORKSPACE_NAMESPACE,
+          conversationId: id,
+          lineageId: "root",
+        },
+        reason: "clear_chat",
+      });
+    }
     await invalidateAcpSessionForConversation(id);
 
     return NextResponse.json({
