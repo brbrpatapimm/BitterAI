@@ -513,7 +513,7 @@ export async function runChatTurn(
     }
 
     // Closed-loop background trace persistence + self-learning reflection (runs AFTER SSE `done`, 0ms user delay)
-    learnFromChatTurn({ ...prepared, turnProgress, toolTurn, traceRecorder, finalContentText, turnOutcome });
+    learnFromChatTurn({ ...prepared, turnProgress, toolTurn, traceRecorder, finalContentText, turnOutcome, signal: request.signal });
   } catch (err) {
     if (activeGoal && activeConversationId) {
       activeGoal =

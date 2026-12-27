@@ -2,6 +2,7 @@ import { isRateLimitOrRetryableError } from "@/lib/llm";
 import { redactSecrets } from "@/lib/secret-mask";
 import { persistTurnTrace } from "@/lib/chat/turn-state";
 import { reflectAndLearnFromTurn } from "@/lib/self-learning";
+import { getLearningPolicy } from "@/lib/learning/lesson-candidates-store";
 import { evaluateTurnOutcome } from "@/lib/prompt-queue";
 import { reportSwallowedError } from "@/lib/metrics/swallowed-errors";
 import type { PreparedChatTurn } from "@/lib/chat/prepare-chat-turn";
@@ -20,6 +21,7 @@ interface HandleFailedChatTurnInput {
   message: PreparedChatTurn["message"];
   isLocalMode: PreparedChatTurn["isLocalMode"];
   localCwd: PreparedChatTurn["localCwd"];
+  auth?: PreparedChatTurn["auth"];
 }
 
 export function isInternalRuntimeError(err: unknown): boolean {
@@ -61,6 +63,7 @@ export async function handleFailedChatTurn({
     message,
     isLocalMode,
     localCwd,
+    auth,
    }: HandleFailedChatTurnInput) {
   if (request.signal.aborted) {
     const cancelOutcome = evaluateTurnOutcome({ aborted: true });
@@ -140,12 +143,21 @@ export async function handleFailedChatTurn({
       });
       persistTurnTrace(errTrace);
       if (agentPrefs.autoMemoryEnabled && message.trim()) {
-        reflectAndLearnFromTurn(errTrace, {
-          userMessage: message,
-          assistantReply: toolTurn.assistantText,
-          cwd: isLocalMode ? localCwd : undefined,
-          autoMemoryEnabled: agentPrefs.autoMemoryEnabled,
-        });
+        const ownerId = auth?.userId?.trim() || "";
+        const learningPolicy = ownerId
+          ? getLearningPolicy({ ownerId, workspaceScope: errTrace.workspaceScope || "global" })
+          : null;
+        const canLearn =
+          agentPrefs.autoMemoryEnabled &&
+          (learningPolicy ? learningPolicy.autoMemoryEnabled && learningPolicy.allowWrite && !learningPolicy.frozen : true);
+        if (canLearn) {
+          reflectAndLearnFromTurn(errTrace, {
+            userMessage: message,
+            assistantReply: toolTurn.assistantText,
+            cwd: isLocalMode ? localCwd : undefined,
+            autoMemoryEnabled: canLearn,
+          });
+        }
       }
     } catch (traceErr) {
       reportSwallowedError("chat-trace", "persistErrorTrace", traceErr);

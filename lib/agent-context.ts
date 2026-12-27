@@ -13,6 +13,11 @@ import {
 import type { EffortLevel, OutputStyle, PersonalizationConfig } from "@/lib/types";
 import type { SubagentRoleKey, SubagentRoutingMode, SubagentRoutingPreferences } from "@/lib/subagents/types";
 import {
+  DEFAULT_LESSON_EXTRACTOR_PREFS,
+  normalizeLessonExtractorPreferences,
+  type LessonExtractorPreferences,
+} from "@/lib/learning/extractor-policy";
+import {
   DEFAULT_PERSONALIZATION,
   compilePersonalizationPrompt,
   deriveLegacyOutputStyle,
@@ -32,6 +37,8 @@ export interface AgentPreferences {
   customLocalLlmUrl: string;
   /** Session sub-agent routing policy (R01-R06): default inherit_parent with cross-provider fallback OFF. */
   subagentRouting?: SubagentRoutingPreferences;
+  /** Dedicated lesson-extractor provider policy (independent of sub-agent permissions). */
+  lessonExtractor?: LessonExtractorPreferences;
 }
 
 const VALID_SUBAGENT_ROLES: SubagentRoleKey[] = ["planner", "explorer", "coder", "reviewer", "verifier"];
@@ -83,6 +90,7 @@ const DEFAULT_PREFERENCES: AgentPreferences = {
   localOnlyPrivacyMode: false,
   customLocalLlmUrl: "",
   subagentRouting: DEFAULT_SUBAGENT_ROUTING,
+  lessonExtractor: DEFAULT_LESSON_EXTRACTOR_PREFS,
 };
 
 function getPreferencesPath(): string {
@@ -169,6 +177,7 @@ export function readAgentPreferences(): AgentPreferences {
           ? raw.customLocalLlmUrl.trim().slice(0, 300)
           : "",
       subagentRouting: normalizeSubagentRouting(raw.subagentRouting),
+      lessonExtractor: normalizeLessonExtractorPreferences(raw.lessonExtractor),
     };
   } catch {
     return {
@@ -178,6 +187,7 @@ export function readAgentPreferences(): AgentPreferences {
         traits: [...DEFAULT_PERSONALIZATION.traits],
       },
       subagentRouting: { ...DEFAULT_SUBAGENT_ROUTING, roleModels: {} },
+      lessonExtractor: { ...DEFAULT_LESSON_EXTRACTOR_PREFS, allowedModels: [] },
     };
   }
 }
@@ -216,6 +226,9 @@ export function writeAgentPreferences(patch: Partial<AgentPreferences>): AgentPr
     subagentRouting: patch.subagentRouting
       ? normalizeSubagentRouting({ ...current.subagentRouting, ...patch.subagentRouting })
       : current.subagentRouting,
+    lessonExtractor: patch.lessonExtractor
+      ? normalizeLessonExtractorPreferences({ ...current.lessonExtractor, ...patch.lessonExtractor })
+      : current.lessonExtractor,
   };
   fs.writeFileSync(getPreferencesPath(), JSON.stringify(next, null, 2), "utf8");
   return next;
