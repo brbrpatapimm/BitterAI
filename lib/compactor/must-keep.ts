@@ -2,10 +2,12 @@ import { redactSecrets } from "@/lib/secret-mask";
 import type { ChatCompressionMessage } from "@/lib/bitter-guards";
 import {
   classifyClauseSpeechAct,
+  isAmbiguousDeicticDirective,
   isExceptionAllowClause,
   isInformalProhibitionClause,
   isPackageManagerPreferenceClause,
   isReadOnlyDirectiveClause,
+  isTemporaryOverrideClause,
   normalizeInformalDirectiveText,
 } from "@/lib/instructions/normalizer";
 import {
@@ -118,6 +120,25 @@ function parseCarriedMustKeepBlock(systemText: string, turnIndex: number): MustK
     const kind = parsed[1] as MustKeepFact["kind"];
     const text = compactLongClausePreservingImportant(parsed[2].trim(), 280);
     if (kind === "constraint") {
+      if (isExceptionAllowClause(text)) {
+        for (const t of extractScopedTargets(text)) {
+          facts.push({
+            id: `exc:edit:${t.kind}:${t.normalized}`,
+            kind: "constraint",
+            source: "carried_over",
+            turnIndex,
+            clauseIndex: clauseIdx++,
+            target: t.normalized,
+            targetKind: t.kind,
+            operation: "edit",
+            effect: "allow",
+            sourceText: text,
+            text,
+            superseded: false,
+          });
+        }
+        continue;
+      }
       for (const unit of expandConstraintClauseToUnits(text, clauseIdx++)) {
         facts.push({
           id: unit.id,
@@ -128,6 +149,7 @@ function parseCarriedMustKeepBlock(systemText: string, turnIndex: number): MustK
           target: unit.target,
           targetKind: unit.targetKind,
           operation: unit.operation,
+          effect: "deny",
           sourceText: unit.sourceText,
           text: unit.text,
           superseded: false,
@@ -241,6 +263,7 @@ export function extractMustKeepFacts(messages: ChatCompressionMessage[]): MustKe
         if (speechAct === "meta_quote") continue;
         if (speechAct === "question") {
           const scopedTargets = extractScopedTargets(clause);
+          const asksAboutRestriction = /\b(?:larangan(?:nya)?|batasan(?:nya)?|restriction|constraint|rule)\b/i.test(clause);
           if (scopedTargets.length > 0) {
             for (const t of scopedTargets) {
               pushUniqueFact(facts, {
@@ -259,10 +282,42 @@ export function extractMustKeepFacts(messages: ChatCompressionMessage[]): MustKe
                 needsClarification: true,
               });
             }
+          } else if (asksAboutRestriction && facts.some((f) => f.kind === "constraint" && !f.superseded)) {
+            pushUniqueFact(facts, {
+              id: `q:restriction:${i}:${clauseIndex}`,
+              kind: "constraint",
+              source: "user",
+              turnIndex: i,
+              clauseIndex,
+              targetKind: "global",
+              operation: "edit",
+              effect: "deny",
+              sourceText: clause.slice(0, 240),
+              text: clause.slice(0, 240),
+              superseded: false,
+              needsClarification: true,
+            });
           }
           continue;
         }
         const normalizedClause = normalizeInformalDirectiveText(clause).analysisText;
+        if (isAmbiguousDeicticDirective(clause) && extractScopedTargets(clause).length === 0) {
+          pushUniqueFact(facts, {
+            id: `ambig:${i}:${clauseIndex}`,
+            kind: "constraint",
+            source: "user",
+            turnIndex: i,
+            clauseIndex,
+            targetKind: "global",
+            operation: "edit",
+            effect: "deny",
+            sourceText: clause.slice(0, 240),
+            text: clause.slice(0, 240),
+            superseded: false,
+            needsClarification: true,
+          });
+          continue;
+        }
         applyClauseSupersession(facts, clause, i);
         const scopedTargets = extractScopedTargets(clause).map((t) => t.raw);
         const safeClause = compactLongClausePreservingImportant(clause, 280, scopedTargets);
@@ -318,6 +373,20 @@ export function extractMustKeepFacts(messages: ChatCompressionMessage[]): MustKe
           }
         }
         if (CORRECTION_RE.test(normalizedClause) || isPmPref) {
+          if (isTemporaryOverrideClause(clause)) {
+            // Still record as turn-scoped active correction (never persisted globally)
+            const topic = detectCorrectionTopic(normalizedClause);
+            pushUniqueFact(facts, {
+              kind: "correction",
+              source: "user",
+              topic,
+              turnIndex: i,
+              clauseIndex,
+              text: safeClause,
+              superseded: false,
+            });
+            continue;
+          }
           const topic = detectCorrectionTopic(normalizedClause);
           if (topic === "language") latestLanguageCorrectionIdx = i;
           // Topic-scoped supersession: newer user correction on the same topic supersedes older ones

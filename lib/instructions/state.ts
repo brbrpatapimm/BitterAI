@@ -1,4 +1,5 @@
 import { extractMustKeepFacts, type MustKeepFact } from "@/lib/compactor/must-keep";
+import { isTemporaryOverrideClause } from "@/lib/instructions/normalizer";
 import { normalizeWorkspaceRelativePath } from "@/lib/compactor/constraint-targets";
 import type { ChatCompressionMessage } from "@/lib/bitter-guards";
 
@@ -562,6 +563,7 @@ export function buildInstructionEventsFromMessages(
         });
       }
     } else if (f.kind === "correction" && !f.superseded) {
+      const tempOverride = isTemporaryOverrideClause(f.text);
       events.push({
         id: baseId,
         ownerKey: scope.ownerKey,
@@ -575,7 +577,7 @@ export function buildInstructionEventsFromMessages(
         kind: topic && topic !== "general" ? "preference" : "correction",
         operation: "replace",
         topic,
-        lifetime: "conversation",
+        lifetime: tempOverride ? "turn" : "conversation",
         effect: "prefer",
         safeValue: safeVal ?? f.text.slice(0, 220),
         confidence: "explicit",

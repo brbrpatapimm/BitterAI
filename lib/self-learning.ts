@@ -12,6 +12,11 @@ import { updateSessionStateDoc } from "@/lib/session-state-doc";
 import { syncSessionTaskDocFromTurn } from "@/lib/session-docs";
 import { createLearnedSkillCandidate } from "@/lib/skills/lifecycle";
 import { getLearningPolicy, recordConfirmedLessonCandidate } from "@/lib/learning/lesson-candidates";
+import {
+  classifyClauseSpeechAct,
+  isTemporaryOverrideClause,
+  normalizeInformalDirectiveText,
+} from "@/lib/instructions/normalizer";
 import type { TurnTraceRecord } from "@/lib/chat/turn-state";
 
 export interface DetectedUserCorrection {
@@ -40,32 +45,48 @@ const CORRECTION_PATTERNS: Array<{
     buildTitle: (m) => `Always: ${(m[1] || m[0]).trim().slice(0, 60)}`,
   },
   {
-    re: /\b(?:salah[,!]?\s+(?:harusnya|seharusnya|bukan)|bukan\s+itu[,!]?\s+(?:tapi|melainkan|maksudnya)|no,?\s+actually|wrong,?\s+use)\s+([^.!?\n]{4,140})/i,
-    category: "pitfall",
+    re: /\b(?:(?:koreksi|ralat|revisi)[,:]?\s*(?:mulai\s+sekarang\s+)?(?:gunakan|pakai|pake|use|jawab)?|mulai\s+sekarang\s+(?:gunakan|pakai|pake|use|jawab)|from\s+now\s+on\s+(?:use|reply)|actually\s+switch\s+to|salah[,!]?\s+(?:harusnya|seharusnya|bukan)|bukan\s+itu[,!]?\s+(?:tapi|melainkan|maksudnya)|no,?\s+actually|wrong,?\s+use)\s+([^.!?\n]{2,140})/i,
+    category: "preference",
     buildTitle: (m) => `Correction: ${m[1].trim().slice(0, 60)}`,
   },
   {
-    re: /\b(?:pakai|pake|gunakan)\s+([a-z0-9_.@/-]+(?:\s+[a-z0-9_.@/-]+){0,4})\s+(?:aja|saja|instead|bukan\s+\S+)/i,
+    re: /\b(?:pakai|pake|gunakan|use)\s+([a-z0-9_.@/-]+(?:\s+[a-z0-9_.@/-]+){0,4})\s+(?:aja|saja|instead|bukan\s+\S+)/i,
     category: "preference",
     buildTitle: (m) => `Prefer ${m[1].trim().slice(0, 50)}`,
   },
 ];
 
+function deriveCanonicalSemanticTopicKey(rawText: string, fallback: string): string {
+  const lower = rawText.toLowerCase();
+  if (/\b(?:pnpm|npm|bun|yarn|package\s+manager)\b/.test(lower)) return "tooling-package-manager";
+  if (/\b(?:vitest|jest|pytest|mocha|test\s+runner)\b/.test(lower)) return "tooling-test-runner";
+  if (/\b(?:bahasa\s+indonesia|indonesian|bahasa\s+inggris|english|reply\s+in|jawab\s+(?:pakai|dalam))\b/.test(lower)) {
+    return "response-language";
+  }
+  if (/\b(?:tabel|table|bullet|json|markdown|concise|ringkas|format)\b/.test(lower)) return "response-format";
+  return normalizeMemoryTopicKey(fallback);
+}
+
 /**
  * Detects explicit user corrections or durable workflow preferences in Indonesian/English
  * so Bitter AI learns immediately from user feedback without waiting for manual memory commands.
+ * Ignores quotes, questions, and temporary single-turn/demo overrides.
  */
 export function detectUserCorrection(userMessage: string): DetectedUserCorrection | null {
   const clean = (userMessage || "").trim();
   if (!clean || clean.length < 10 || clean.length > 600) return null;
   if (!scanMemorySafety(clean).safe) return null;
+  const act = classifyClauseSpeechAct(clean);
+  if (act === "meta_quote" || act === "question") return null;
+  if (isTemporaryOverrideClause(clean)) return null;
 
+  const analysis = normalizeInformalDirectiveText(clean).analysisText;
   for (const pat of CORRECTION_PATTERNS) {
-    const m = clean.match(pat.re);
+    const m = analysis.match(pat.re);
     if (!m) continue;
     const rule = clean.replace(/\s+/g, " ").trim().slice(0, 240);
     const title = pat.buildTitle(m);
-    const topicKey = normalizeMemoryTopicKey(m[1] || title);
+    const topicKey = deriveCanonicalSemanticTopicKey(analysis, m[1] || title);
     return {
       category: pat.category,
       topicKey,
