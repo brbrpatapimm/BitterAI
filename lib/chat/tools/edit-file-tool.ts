@@ -1,4 +1,5 @@
 import { readAliasedValue, sanitizeToolFilePath } from "@/lib/chat/tools/arguments";
+import { parseLenientJson } from "@/lib/stream-guard/xml-parser";
 import { scanProposedCodeQuality } from "@/lib/code-quality";
 import { editLocalFileBatch, editLocalFileSurgical } from "@/lib/code-intel";
 import { reindexFileInCodeGraph } from "@/lib/code-graph";
@@ -234,8 +235,8 @@ function runLocalEditOperation(params: {
           ...(sAnc ? { start_anchor: sAnc } : {}),
           ...(eAnc ? { end_anchor: eAnc } : {}),
           ...(insAnc ? { insert_after: insAnc } : {}),
-          target: String(readAliasedValue(rec, ["target", "Target", "old_string", "oldString", "old_text", "oldText", "old_str", "oldStr", "find", "search"]) ?? ""),
-          replacement: String(readAliasedValue(rec, ["replacement", "Replacement", "new_string", "newString", "new_text", "newText", "new_str", "newStr", "replace"]) ?? ""),
+          target: String(readAliasedValue(rec, ["target", "Target", "target_content", "targetContent", "TargetContent", "old_string", "oldString", "old_text", "oldText", "old_str", "oldStr", "old", "find", "search", "before", "original"]) ?? ""),
+          replacement: String(readAliasedValue(rec, ["replacement", "Replacement", "replacement_content", "replacementContent", "ReplacementContent", "new_string", "newString", "new_text", "newText", "new_str", "newStr", "new", "replace", "after", "updated"]) ?? ""),
           replaceAll: Boolean(rec.replace_all ?? rec.replaceAll),
         };
       }),
@@ -267,31 +268,38 @@ export async function handleEditFile(context: ToolExecutionContext): Promise<Too
   } = context;
   const parseEditInputs = () => {
     const rawPath = sanitizeToolFilePath(
-      readAliasedValue(args, ["path", "filePath", "file_path", "filepath", "target_file", "targetFile", "filename", "file", "Path"])
+      readAliasedValue(args, ["path", "filePath", "file_path", "filepath", "target_file", "targetFile", "TargetFile", "filename", "file", "Path"])
     );
-    const rawEditsCandidate = args.edits ?? args.Edits;
+    const rawEditsCandidate =
+      args.edits ??
+      args.Edits ??
+      args.ReplacementChunks ??
+      args.replacement_chunks ??
+      args.chunks ??
+      args.hunks;
     let rawEdits: unknown[] | null = Array.isArray(rawEditsCandidate) ? rawEditsCandidate : null;
-    if (!rawEdits && typeof rawEditsCandidate === "string") {
-      try {
-        const parsedEditsStr = JSON.parse(rawEditsCandidate);
-        if (Array.isArray(parsedEditsStr)) rawEdits = parsedEditsStr;
-      } catch {
-        // Ignore malformed JSON string
+    let malformedEditsString = false;
+    if (!rawEdits && typeof rawEditsCandidate === "string" && rawEditsCandidate.trim().length > 0) {
+      const parsedEditsRes = parseLenientJson(rawEditsCandidate.trim());
+      if (parsedEditsRes.ok && Array.isArray(parsedEditsRes.value)) {
+        rawEdits = parsedEditsRes.value;
+      } else {
+        malformedEditsString = true;
       }
     }
     const target = String(
-      readAliasedValue(args, ["target", "Target", "old_string", "oldString", "old_text", "oldText", "old_str", "oldStr", "find", "search"]) ?? ""
+      readAliasedValue(args, ["target", "Target", "target_content", "targetContent", "TargetContent", "old_string", "oldString", "old_text", "oldText", "old_str", "oldStr", "old", "find", "search", "before", "original"]) ?? ""
     );
     const replacement = String(
-      readAliasedValue(args, ["replacement", "Replacement", "new_string", "newString", "new_text", "newText", "new_str", "newStr", "replace"]) ?? ""
+      readAliasedValue(args, ["replacement", "Replacement", "replacement_content", "replacementContent", "ReplacementContent", "new_string", "newString", "new_text", "newText", "new_str", "newStr", "new", "replace", "after", "updated"]) ?? ""
     );
     const replaceAll = Boolean(args.replace_all ?? args.replaceAll ?? args.ReplaceAll);
     const startAnchor = String(args.start_anchor ?? args.startAnchor ?? args.StartAnchor ?? "").trim();
     const endAnchor = String(args.end_anchor ?? args.endAnchor ?? args.EndAnchor ?? "").trim();
     const insertAfter = String(args.insert_after ?? args.insertAfter ?? args.InsertAfter ?? "").trim();
-    return { rawPath, rawEdits, target, replacement, replaceAll, startAnchor, endAnchor, insertAfter };
+    return { rawPath, rawEdits, malformedEditsString, target, replacement, replaceAll, startAnchor, endAnchor, insertAfter };
   };
-  const { rawPath, rawEdits, target, replacement, replaceAll, startAnchor, endAnchor, insertAfter } = parseEditInputs();
+  const { rawPath, rawEdits, malformedEditsString, target, replacement, replaceAll, startAnchor, endAnchor, insertAfter } = parseEditInputs();
   toolTurn.hadEditAttempt = true;
   if (!canUseLocalFs) {
     chatMessages.push({
@@ -307,6 +315,18 @@ export async function handleEditFile(context: ToolExecutionContext): Promise<Too
       content: JSON.stringify({
         applied: false,
         error: "Missing required 'path' parameter. Provide the exact file path to edit.",
+      }),
+    });
+  } else if (malformedEditsString && !target && !startAnchor && !insertAfter) {
+    send("tool_call", { name: "edit_file", path: rawPath });
+    recordToolEditFailure(toolTurn, "Malformed JSON in 'edits' parameter.", false);
+    chatMessages.push({
+      role: "tool",
+      tool_call_id: call.id,
+      content: JSON.stringify({
+        applied: false,
+        path: rawPath,
+        error: "Malformed JSON in 'edits' parameter. Retry with a single-edit call using separate 'target' and 'replacement' parameters (not a JSON array), or ensure valid JSON escaping.",
       }),
     });
   } else {

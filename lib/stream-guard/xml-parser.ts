@@ -72,10 +72,32 @@ function tryCoerceJsonValue(val: string): unknown {
 
 const RAW_CODE_PARAM_KEYS = new Set([
   "content",
+  "codecontent",
+  "code_content",
+  "file_content",
+  "filecontent",
   "target",
+  "targetcontent",
+  "target_content",
+  "old_string",
+  "oldstring",
+  "old_text",
+  "oldtext",
+  "old_str",
+  "oldstr",
   "replacement",
+  "replacementcontent",
+  "replacement_content",
+  "new_string",
+  "newstring",
+  "new_text",
+  "newtext",
+  "new_str",
+  "newstr",
   "options",
   "edits",
+  "replacementchunks",
+  "replacement_chunks",
   "questions",
   "html",
 ]);
@@ -116,8 +138,9 @@ function assignXmlParam(
     ? cleanedRaw.replace(/<\/?\s*(?:path|file_?path|target_?file|filename|file|start_line|end_line|content|target|replacement|parameter|function|invoke|tool_call)\b[\s\S]*$/i, "").trim()
     : cleanedRaw;
   if (!cleaned && !forceString && rawValue === "") return;
+  const keyLower = key.toLowerCase();
   args[key] =
-    forceString || key === "content" || key === "target" || key === "replacement"
+    forceString || (RAW_CODE_PARAM_KEYS.has(keyLower) && keyLower !== "edits" && keyLower !== "options" && keyLower !== "questions" && keyLower !== "replacementchunks" && keyLower !== "replacement_chunks")
       ? cleaned
       : tryCoerceJsonValue(cleaned);
 }
@@ -172,8 +195,9 @@ function parseXmlParameters(body: string): Record<string, unknown> {
         key,
         decodeXmlParamEntities(key, cleanXmlParamValue(m[5]))
       );
+      const keyLower = key.toLowerCase();
       args[key] =
-        forceString || key === "content" || key === "target" || key === "replacement"
+        forceString || (RAW_CODE_PARAM_KEYS.has(keyLower) && keyLower !== "edits" && keyLower !== "options" && keyLower !== "questions" && keyLower !== "replacementchunks" && keyLower !== "replacement_chunks")
           ? cleaned
           : tryCoerceJsonValue(cleaned);
     }
@@ -203,9 +227,24 @@ function parseXmlParameters(body: string): Record<string, unknown> {
 
   // Fallback 2: direct child XML tags such as <path>foo.ts</path> or <content>...</content>
   // Runs both when no <parameter> tags matched OR when a parallel block dropped path/content tags.
-  const hasAnyPath = Boolean(args.path || args.Path || args.filePath || args.file_path || args.filename);
-  const hasAnyContent = "content" in args || "Content" in args;
-  if (Object.keys(args).length === 0 || !hasAnyPath || !hasAnyContent) {
+  const hasAnyPath = Boolean(
+    args.path || args.Path || args.filePath || args.file_path || args.target_file || args.targetFile || args.TargetFile || args.filename
+  );
+  const hasAnyPayload =
+    "content" in args ||
+    "Content" in args ||
+    "CodeContent" in args ||
+    "target" in args ||
+    "Target" in args ||
+    "TargetContent" in args ||
+    "old_string" in args ||
+    "oldString" in args ||
+    "edits" in args ||
+    "Edits" in args ||
+    "ReplacementChunks" in args ||
+    "start_anchor" in args ||
+    "insert_after" in args;
+  if (Object.keys(args).length === 0 || !hasAnyPath || !hasAnyPayload) {
     const RESERVED_TAGS = new Set(["function", "tool_call", "function_call", "invoke", "parameter"]);
     const directTagRe = /<([a-zA-Z][a-zA-Z0-9_.-]{0,40})>([\s\S]*?)<\/\1>/g;
     let dm: RegExpExecArray | null;

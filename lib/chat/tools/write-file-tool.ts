@@ -85,11 +85,14 @@ export async function handleWriteFile(context: ToolExecutionContext): Promise<To
     toolTurn,
    } = context;
   const rawPath = sanitizeToolFilePath(
-    readAliasedValue(args, ["path", "filePath", "file_path", "filepath", "target_file", "targetFile", "filename", "file", "Path"])
+    readAliasedValue(args, ["path", "filePath", "file_path", "filepath", "target_file", "targetFile", "TargetFile", "filename", "file", "Path"])
   );
   const contentValue = readAliasedValue(args, [
     "content",
     "Content",
+    "CodeContent",
+    "code_content",
+    "codeContent",
     "file_content",
     "fileContent",
     "code",

@@ -38,7 +38,14 @@ export function detectMonologueLoop(text: string): { isLoop: boolean; reason?: s
   }
 
   if (prose.length >= 480) {
-    const words = prose
+    // Strip markdown link URLs, bare file/http URLs, and inline code spans before measuring
+    // prose repetition so concise multi-file audits citing 6-10 workspace `file:///` links
+    // do not falsely trip repetitive_degeneration on shared directory path segments.
+    const proseForShingles = prose
+      .replace(/\[([^\]]+)\]\((?:file:\/\/\/|https?:\/\/)[^)]+\)/gi, "$1")
+      .replace(/(?:file:\/\/\/|https?:\/\/)\S+/gi, " ")
+      .replace(/`[^`\n]{1,120}`/g, " ");
+    const words = proseForShingles
       .toLowerCase()
       .replace(/[^a-z0-9\s']/g, " ")
       .split(/\s+/)
@@ -53,7 +60,7 @@ export function detectMonologueLoop(text: string): { isLoop: boolean; reason?: s
         else seen.add(shingle);
       }
       const repeatRatio = repeats / Math.max(1, totalShingles);
-      if (repeatRatio >= 0.5) {
+      if (repeatRatio >= 0.52) {
         return { isLoop: true, reason: `repetitive_degeneration (${Math.round(repeatRatio * 100)}%)` };
       }
     }

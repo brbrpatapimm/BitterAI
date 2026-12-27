@@ -11,10 +11,10 @@ import type { ToolTurnState } from "@/lib/chat/tools/context";
 import type { TurnRunProgress } from "@/lib/chat/turn-progress";
 
 const ALREADY_SATISFIED_RE =
-  /\b(already\s+(?:satisfied|implemented|present|fixed|up\s+to\s+date|matches|meets)|no\s+changes?\s+(?:needed|required)|no\s+(?:failing\s+tests?\s+(?:or\s+)?|code\s+)?(?:fix(?:es)?|edits?|patches?|modifications?)\s+(?:were\s+|are\s+)?(?:needed|required)|sudah\s+(?:sesuai|terpenuhi|benar|ada|diperbaiki)|tidak\s+(?:perlu\s+perubahan|ada\s+(?:perbaikan|bug|error))|semua\s+(?:tes|test)\s+(?:sudah\s+)?lulus)\b/i;
+  /\b(already\s+(?:satisfied|implemented|present|fixed|up\s+to\s+date|matches|meets)|no\s+(?:code\s+|file\s+)?changes?\s+(?:needed|required|necessary)|no\s+(?:failing\s+tests?\s+(?:or\s+)?|code\s+)?(?:fix(?:es)?|edits?|patches?|modifications?)\s+(?:were\s+|are\s+)?(?:needed|required)|sudah\s+(?:sesuai|terpenuhi|benar|ada|diperbaiki)|tidak\s+(?:perlu\s+perubahan|ada\s+(?:perbaikan|bug|error))|semua\s+(?:tes|test)\s+(?:sudah\s+)?lulus)\b/i;
 
 const CONDITIONAL_FIX_PROMPT_RE =
-  /\b(fix\s+any|if\s+(?:any|needed|failing)|perbaiki\s+(?:jika|kalau|yang\s+gagal))\b/i;
+  /\b(fix\s+(?:any|every|all|the)?\s*failing|fix\s+any\b|if\s+(?:any|needed|failing)|until\s+(?:all\s+tests?\s+pass|completely\s+green|green)|perbaiki\s+(?:jika|kalau|yang\s+gagal))\b/i;
 
 function resolveVerificationEvidence(
   toolTurn: ToolTurnState,
