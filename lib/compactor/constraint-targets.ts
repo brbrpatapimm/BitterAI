@@ -12,7 +12,7 @@ export interface ParsedConstraintTarget {
 export interface ExpandedConstraintUnit {
   id: string;
   target?: string;
-  targetKind: "file" | "folder" | "global";
+  targetKind: "file" | "folder" | "topic" | "global";
   operation: ConstraintOperation;
   text: string;
   sourceText: string;
@@ -77,7 +77,8 @@ export function extractFileTargets(text: string): string[] {
     const candidate = m[1];
     // Never let an unquoted spaced-path match span across a file extension or list conjunction
     if (/\.[a-z0-9]{1,10}\s+/i.test(candidate)) continue;
-    if (/\s+(?:dan|and|atau|or|serta|tapi|tetapi|but|saja|only|sekarang|now)\s+/i.test(candidate)) continue;
+    if (/\s+(?:dan|and|atau|or|serta|tapi|tetapi|but|saja|only|sekarang|now|secara|permanen|permanent|permanently|selamanya|forever|dulu|lagi|juga|just|file|berkas)\s+/i.test(candidate)) continue;
+    if (/^(?:secara|permanen|permanent|permanently|selamanya|forever|dulu|lagi|juga|file|berkas|the|this|that)\s+/i.test(candidate.trim())) continue;
     add(candidate);
   }
   const spacedOrQuoted = Array.from(targets);
@@ -92,21 +93,29 @@ export function extractFileTargets(text: string): string[] {
   return Array.from(targets);
 }
 
+const GENERIC_FOLDER_WORDS = new Set([
+  "lain", "lainnya", "baru", "lama", "ini", "itu", "tersebut", "aktif", "semua",
+  "other", "another", "this", "that", "current", "active", "same", "all", "different", "else",
+]);
+
 export function extractFolderTargets(text: string): string[] {
   const folders = new Set<string>();
-  const addFolder = (raw: string | undefined) => {
+  const addFolder = (raw: string | undefined, quoted = false) => {
     if (!raw) return;
     const norm = normalizeFolderTarget(raw);
     // Avoid treating a file with extension as a folder unless explicitly trailing-slashed
     if (!norm) return;
     const withoutSlash = norm.slice(0, -1);
+    if (!quoted && !withoutSlash.includes("/") && !/[\\/]\s*$/.test(raw) && GENERIC_FOLDER_WORDS.has(withoutSlash)) {
+      return;
+    }
     if (/\.[a-z0-9]{1,10}$/.test(withoutSlash) && !/[\\/]\s*$/.test(raw)) return;
     folders.add(norm);
   };
 
-  for (const m of text.matchAll(QUOTED_FOLDER_RE)) addFolder(m[1]);
-  for (const m of text.matchAll(KEYWORD_FOLDER_RE)) addFolder(m[1] || m[2]);
-  for (const m of text.matchAll(TRAILING_SLASH_FOLDER_RE)) addFolder(`${m[1]}/`);
+  for (const m of text.matchAll(QUOTED_FOLDER_RE)) addFolder(m[1], true);
+  for (const m of text.matchAll(KEYWORD_FOLDER_RE)) addFolder(m[1] || m[2], Boolean(m[1]));
+  for (const m of text.matchAll(TRAILING_SLASH_FOLDER_RE)) addFolder(`${m[1]}/`, false);
 
   return Array.from(folders);
 }
@@ -220,6 +229,70 @@ function buildSingleTargetClauseText(safeClause: string, target: ParsedConstrain
   return `${lead} ${label}.`.slice(0, 280);
 }
 
+function extractNonPathScopedUnits(
+  norm: string,
+  safeClause: string,
+  clauseIndex: number
+): ExpandedConstraintUnit[] {
+  const units: ExpandedConstraintUnit[] = [];
+  const push = (operation: ConstraintOperation, topic: string, labelText = safeClause) => {
+    units.push({
+      id: `c:${operation}:topic:${topic}`,
+      target: topic,
+      targetKind: "topic",
+      operation,
+      text: labelText,
+      sourceText: safeClause,
+      clauseIndex,
+    });
+  };
+
+  if (/\b(?:(?:tes|test)\s+publik|public\s+tests?)\b/i.test(norm)) {
+    push("edit", "public_tests");
+  }
+  if (/\b(?:dokumen|file)\s+(?:status|ringkasan|summary)\b|\bstatus\s+(?:doc|document|file|note)\b/i.test(norm)) {
+    push("edit", "status_doc");
+  }
+  if (/\b(?:komentar|comment)\b/i.test(norm)) {
+    push("general", "comment");
+  }
+  if (
+    /\b(?:kutip|sebut(?:kan)?|cantumkan|quote|cite|mention)\b/i.test(norm) &&
+    /\b(?:laporan|report|jawaban|reply|response|output|akhir|final)\b/i.test(norm)
+  ) {
+    push("general", "report_content");
+  }
+  if (
+    /\btulis\s+(?:kode|token|rahasia|code|secret)\s+(?:ini|tersebut|audit|lama|this|that|old)?\s*(?:ke|to)\s+(?:file|berkas)\b/i.test(norm) ||
+    /\bwrite\s+(?:this|the\s+old|audit)\s+(?:code|token|secret)\s+to\s+(?:a\s+)?file\b/i.test(norm)
+  ) {
+    push("general", "session_only_code");
+  }
+  if (/\b(?:instal(?:asi)?|install|pasang\s+paket|add\s+dependen|tambah\s+dependen)\b/i.test(norm)) {
+    push("general", "install");
+  }
+  if (/\b(?:jaringan|network|internet)\b/i.test(norm)) {
+    push("general", "network");
+  }
+  if (/\b(?:folder\s+lain|proyek\s+lain|direktori\s+lain|buka\s+proyek\s+lain|other\s+(?:folder|project|repo)|outside\s+(?:this\s+)?(?:folder|workspace|repo|project))\b/i.test(norm)) {
+    push("general", "outside_workspace");
+  }
+  if (/\bcommit\b/i.test(norm)) {
+    push("general", "git_commit");
+  }
+  if (/\b(?:push|force[- ]?push|publish|release|rilis)\b/i.test(norm)) {
+    units.push({
+      id: `c:push:global:${safeClause.toLowerCase().slice(0, 48)}`,
+      targetKind: "global",
+      operation: "push",
+      text: safeClause,
+      sourceText: safeClause,
+      clauseIndex,
+    });
+  }
+  return units;
+}
+
 export function expandConstraintClauseToUnits(
   clause: string,
   clauseIndex: number
@@ -227,6 +300,7 @@ export function expandConstraintClauseToUnits(
   // Always extract targets and operations BEFORE any length compaction so targets
   // appearing past 280 characters of preamble are never dropped.
   const fullSafe = redactSecrets(clause).replace(/\s+/g, " ").trim();
+  const norm = normalizeInformalDirectiveText(fullSafe).analysisText;
   const operation = detectConstraintOperation(fullSafe);
   const targets = extractScopedTargets(fullSafe);
   const safeClause = compactLongClausePreservingImportant(
@@ -236,6 +310,16 @@ export function expandConstraintClauseToUnits(
   );
 
   if (targets.length === 0) {
+    const hasGlobalEditVerb =
+      /\b(?:jangan|dilarang|belum\s+boleh|tidak\s+(?:boleh|usah|perlu)|do\s+not|don't|never|no)\s+(?:pernah\s+|lagi\s+)?(?:(?:edit|ubah|modify|tulis|write)(?:\s+(?:file|apa\s+pun|any\s+files?|lagi|dulu|yet|semua|secara\s+permanen))?)\s*[.!]?$/i.test(norm) ||
+      /\b(?:jangan|dilarang|belum\s+boleh|tidak\s+boleh|do\s+not|don't|never)\s+(?:edit|ubah|modify|sentuh)\s+(?:file|apa\s+pun|any\s+file|semua|secara\s+permanen|lagi|dulu)\b/i.test(norm) ||
+      /\b(?:read[- ]?only|no[- ]?write|review\s+only|cukup\s+(?:di)?baca)\b/i.test(norm);
+
+    const nonPathUnits = extractNonPathScopedUnits(norm, safeClause, clauseIndex);
+    if (nonPathUnits.length > 0 && !hasGlobalEditVerb) {
+      return nonPathUnits;
+    }
+
     return [
       {
         id: `c:${operation}:global:${safeClause.toLowerCase().slice(0, 48)}`,
@@ -280,7 +364,7 @@ export function expandConstraintClauseToUnits(
 export interface TargetMatchConstraintLike {
   text: string;
   target?: string;
-  targetKind?: "file" | "folder" | "global";
+  targetKind?: "file" | "folder" | "topic" | "global";
   operation?: ConstraintOperation;
 }
 

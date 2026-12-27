@@ -4,8 +4,10 @@ import {
   classifyClauseSpeechAct,
   isAmbiguousDeicticDirective,
   isExceptionAllowClause,
+  isImplementationGoAheadClause,
   isInformalProhibitionClause,
   isPackageManagerPreferenceClause,
+  isPermanentRestrictionClause,
   isReadOnlyDirectiveClause,
   isTemporaryOverrideClause,
   normalizeInformalDirectiveText,
@@ -35,9 +37,10 @@ export interface MustKeepFact {
   turnIndex: number;
   clauseIndex?: number;
   target?: string;
-  targetKind?: "file" | "folder" | "global";
+  targetKind?: "file" | "folder" | "topic" | "global";
   operation?: ConstraintOperation;
   effect?: "deny" | "allow";
+  permanent?: boolean;
   sourceText?: string;
   text: string;
   superseded: boolean;
@@ -174,7 +177,7 @@ function pushUniqueFact(facts: MustKeepFact[], entry: MustKeepFact): void {
   const norm = entry.text.toLowerCase();
   const duplicate = facts.some((f) => {
     if (f.kind !== entry.kind || f.superseded || f.completed) return false;
-    if (entry.id && f.id && f.id === entry.id) return true;
+    if (entry.id && f.id) return f.id === entry.id;
     return f.text.toLowerCase() === norm;
   });
   if (!duplicate) facts.push(entry);
@@ -190,12 +193,12 @@ function applyClauseSupersession(facts: MustKeepFact[], clause: string, turnInde
   const act = classifyClauseSpeechAct(clause);
   if (act === "meta_quote" || act === "question") return;
   if (isExceptionAllowClause(clause)) return; // Handled as narrow exception, never lifts parent folder lock
-  if (LIFT_CONSTRAINT_RE.test(clause)) {
+  if (LIFT_CONSTRAINT_RE.test(clause) || isImplementationGoAheadClause(clause)) {
     const activeConstraints = facts.filter((f) => f.kind === "constraint" && !f.superseded);
     const revokeAll = isExplicitRevokeAllClause(clause);
     if (revokeAll.revokeAll) {
       for (const f of activeConstraints) {
-        if (revokeAll.operation === "all" || (f.operation ?? "general") === revokeAll.operation || (revokeAll.operation === "edit" && f.targetKind && f.targetKind !== "global")) {
+        if (revokeAll.operation === "all" || (f.operation ?? "general") === revokeAll.operation || (revokeAll.operation === "edit" && f.targetKind && f.targetKind !== "global" && f.targetKind !== "topic")) {
           f.superseded = true;
           f.supersededByTurn = turnIndex;
         }
@@ -203,15 +206,32 @@ function applyClauseSupersession(facts: MustKeepFact[], clause: string, turnInde
     } else {
       const liftedTargets = extractScopedTargets(clause);
       const liftOp = detectConstraintOperation(clause);
-      // Empty target NEVER means "lift all restrictions" — keep active constraints intact.
-      for (const target of liftedTargets) {
-        const { matched, ambiguous } = matchConstraintsForLift(activeConstraints, target, liftOp);
-        for (const fact of matched) {
-          fact.superseded = true;
-          fact.supersededByTurn = turnIndex;
+      if (liftedTargets.length > 0) {
+        for (const target of liftedTargets) {
+          const { matched, ambiguous } = matchConstraintsForLift(activeConstraints, target, liftOp);
+          for (const fact of matched) {
+            fact.superseded = true;
+            fact.supersededByTurn = turnIndex;
+          }
+          for (const amb of ambiguous) {
+            amb.needsClarification = true;
+          }
         }
-        for (const amb of ambiguous) {
-          amb.needsClarification = true;
+      } else if (isImplementationGoAheadClause(clause)) {
+        // Explicit global edit / implementation go-ahead lifts ONLY non-permanent
+        // workspace-wide pre-implementation edit holds. File/folder/topic locks
+        // (e.g. public tests, locked files), push, delete, deploy, install, and
+        // network restrictions remain strictly enforced.
+        for (const f of activeConstraints) {
+          if (
+            f.effect !== "allow" &&
+            !f.permanent &&
+            f.targetKind === "global" &&
+            f.operation === "edit"
+          ) {
+            f.superseded = true;
+            f.supersededByTurn = turnIndex;
+          }
         }
       }
     }
@@ -353,9 +373,13 @@ export function extractMustKeepFacts(messages: ChatCompressionMessage[]): MustKe
 
         if (isConstraint) {
           const isReadOnly = isReadOnlyDirectiveClause(clause);
+          const permanent = isPermanentRestrictionClause(clause);
           const units = expandConstraintClauseToUnits(clause, clauseIndex);
           for (const unit of units) {
-            const effectiveOp = isReadOnly && unit.operation === "general" ? "edit" : unit.operation;
+            const effectiveOp =
+              isReadOnly && unit.targetKind === "global" && unit.operation === "general"
+                ? "edit"
+                : unit.operation;
             pushUniqueFact(facts, {
               id: `c:${effectiveOp}:${unit.targetKind}:${unit.target ?? unit.text.toLowerCase().slice(0, 48)}`,
               kind: "constraint",
@@ -366,6 +390,7 @@ export function extractMustKeepFacts(messages: ChatCompressionMessage[]): MustKe
               targetKind: unit.targetKind,
               operation: effectiveOp,
               effect: "deny",
+              permanent,
               sourceText: unit.sourceText,
               text: unit.text,
               superseded: false,
