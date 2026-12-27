@@ -5,6 +5,10 @@ import { readAgentPreferences } from "@/lib/agent-context";
 import { parseModelSelection } from "@/lib/models";
 import { getLearningPolicy } from "@/lib/learning/lesson-candidates-store";
 import { getEpisodicScopeGeneration } from "@/lib/memory/episodic";
+import {
+  buildLearningEvidenceFromTurn,
+  evaluateVerifiedFixEligibility,
+} from "@/lib/learning/evidence";
 import { runPostTurnStructuredLessonExtraction } from "@/lib/learning/small-model-runner";
 import { mapOutcomeToLegacyTrace } from "@/lib/chat/turn-outcome/decision";
 import type { TurnCompletionOutcome } from "@/lib/prompt-queue";
@@ -79,12 +83,25 @@ export function learnFromChatTurn({
         ? getLearningPolicy({ ownerId, workspaceScope })
         : null;
       const episodicScopeGeneration = getEpisodicScopeGeneration(workspaceScope);
+      const learningEvidence = buildLearningEvidenceFromTurn({
+        traceId: finalTrace.turnId,
+        ownerId,
+        workspaceScope,
+        sourceTurnId: finalTrace.turnId,
+        turnOutcome,
+        verificationEvidence: toolTurn.verificationEvidence ?? null,
+        hadPreEditFailure: toolTurn.hadPreEditVerificationFailure,
+      });
+      const verifiedEligibility = evaluateVerifiedFixEligibility(learningEvidence);
 
       reflectAndLearnFromTurn(finalTrace, {
         userMessage: message,
         assistantReply: finalContentText,
         previousTurnSkills: prevSkillNames,
         cwd: isLocalMode ? localCwd : undefined,
+        ownerId: ownerId || undefined,
+        receiptId: learningEvidence.receiptId ?? undefined,
+        learningEvidence,
         expectedScopeGeneration: episodicScopeGeneration,
         autoMemoryEnabled:
           agentPrefs.autoMemoryEnabled &&
@@ -99,7 +116,7 @@ export function learnFromChatTurn({
           parsedPreset.preset === "custom" ? parsedPreset.customModel : null;
         const extractorPrefs = agentPrefs.lessonExtractor;
         const snapshotGeneration = learningPolicy.scopeGeneration;
-        const verificationPassed = toolTurn.verification.status === "passed";
+        const verificationPassed = verifiedEligibility.eligible;
         const verificationSummary = toolTurn.verificationEvidence
           ? `category=${toolTurn.verificationEvidence.kind ?? "command"} status=${toolTurn.verificationEvidence.status} exit=${toolTurn.verificationEvidence.exitCode ?? "?"}`
           : undefined;
