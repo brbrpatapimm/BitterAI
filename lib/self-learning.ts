@@ -12,6 +12,11 @@ import { updateSessionStateDoc } from "@/lib/session-state-doc";
 import { syncSessionTaskDocFromTurn } from "@/lib/session-docs";
 import { createLearnedSkillCandidate } from "@/lib/skills/lifecycle";
 import { getLearningPolicy, recordConfirmedLessonCandidate } from "@/lib/learning/lesson-candidates";
+import { getMemoryScopeGeneration } from "@/lib/memory/episodic";
+import {
+  evaluateVerifiedFixEligibility,
+  type LearningEvidence,
+} from "@/lib/learning/evidence";
 import {
   classifyClauseSpeechAct,
   isTemporaryOverrideClause,
@@ -129,6 +134,7 @@ export function reflectAndLearnFromTurn(
     ownerId?: string;
     receiptId?: string;
     expectedScopeGeneration?: number;
+    learningEvidence?: LearningEvidence;
   }
 ): SelfLearningReflectionResult {
   const result: SelfLearningReflectionResult = {
@@ -153,6 +159,14 @@ export function reflectAndLearnFromTurn(
     if (!policy.autoMemoryEnabled || !policy.allowWrite || policy.frozen) {
       return result;
     }
+  }
+
+  const staleByGeneration =
+    typeof options.expectedScopeGeneration === "number" &&
+    trace.workspaceScope &&
+    options.expectedScopeGeneration < getMemoryScopeGeneration(trace.workspaceScope, options.baseDataDir);
+  if (staleByGeneration) {
+    return result;
   }
 
   try {
@@ -289,10 +303,17 @@ export function reflectAndLearnFromTurn(
           t.name === "control_app" ||
           t.name.startsWith("mcp__"))
     );
+    const evidenceVerdict = options.learningEvidence
+      ? evaluateVerifiedFixEligibility(options.learningEvidence)
+      : null;
+    const strictVerifiedOk = evidenceVerdict
+      ? evidenceVerdict.eligible
+      : trace.outcome === "success" && trace.unrecoveredErrors === 0;
     const isEngineeringOrDesktopMode =
       trace.turnMode === "coding" || trace.turnMode === "desktop";
     const qualifiesForAutoDistill =
       trace.outcome === "success" &&
+      strictVerifiedOk &&
       trace.tools.length >= 4 &&
       trace.recoveredErrors >= 1 &&
       trace.unrecoveredErrors === 0 &&
@@ -384,9 +405,11 @@ export function reflectAndLearnFromTurn(
         baseDataDir: options.baseDataDir,
       });
 
-      if (options.ownerId && options.receiptId && trace.workspaceScope) {
+      const effectiveOwnerId = (options.ownerId ?? options.learningEvidence?.ownerId ?? "").trim();
+      const effectiveReceiptId = (options.receiptId ?? options.learningEvidence?.receiptId ?? "").trim();
+      if (effectiveOwnerId && effectiveReceiptId && trace.workspaceScope && strictVerifiedOk) {
         recordConfirmedLessonCandidate({
-          ownerId: options.ownerId,
+          ownerId: effectiveOwnerId,
           workspaceScope: trace.workspaceScope,
           patternKey: topicSlug || skillName,
           symptom: failedSteps[0]?.error || "Confirmed procedural failure",
@@ -396,12 +419,13 @@ export function reflectAndLearnFromTurn(
           counterexample: "Do not apply when verification receipt or scope mismatches.",
           source: "turn_failure_fix",
           evidence: {
-            reproductionCommand: failedSteps[0]?.name || "run_verification",
+            reproductionCommand:
+              options.learningEvidence?.reproductionCommand || failedSteps[0]?.name || "run_verification",
             failureSummary: failedSteps[0]?.error || "failure",
             changeSummary: `Recovered via ${succeedingTools.join(", ")}`,
-            receiptId: options.receiptId,
+            receiptId: effectiveReceiptId,
             receiptWorkspaceScope: trace.workspaceScope,
-            verificationPassed: trace.outcome === "success" && trace.unrecoveredErrors === 0,
+            verificationPassed: strictVerifiedOk,
           },
           autoMemoryEnabledOverride: options.autoMemoryEnabled,
           baseDataDir: options.baseDataDir,
@@ -424,10 +448,12 @@ export function reflectAndLearnFromTurn(
           failureControls: failedSteps.map(
             (f) => `Guard against ${f.name} error: ${(f.error || "failure").slice(0, 120)}`
           ),
-          verificationEvidence: `Zero unrecovered tool errors across ${succeedingTools.join(", ")}.`,
+          verificationEvidence: options.learningEvidence?.receiptId
+            ? `Verified receipt ${options.learningEvidence.receiptId} across ${succeedingTools.join(", ")}.`
+            : `Zero unrecovered tool errors across ${succeedingTools.join(", ")}.`,
           prohibitions: ["Do not skip verification or widen tool policy."],
-          verificationPassed: trace.outcome === "success" && trace.unrecoveredErrors === 0,
-          evidenceFresh: true,
+          verificationPassed: strictVerifiedOk,
+          evidenceFresh: options.learningEvidence ? !options.learningEvidence.stale : true,
           autoMemoryEnabled: options.autoMemoryEnabled,
           filePath: distilled.filePath,
           baseDataDir: options.baseDataDir,
