@@ -2,6 +2,7 @@
 
 import * as React from "react";
 import { ArrowDown } from "lucide-react";
+import { cn } from "@/lib/utils";
 import { ModelSelector } from "./model-selector/model-selector";
 import { AskSelectionPrompt } from "./chat/ask-selection-prompt";
 import { ChatComposer } from "./chat/chat-composer";
@@ -92,7 +93,7 @@ export const ChatPane = React.memo(function ChatPane(props: ChatPaneProps) {
               )}
             </MessageFeed>
           )}
-          <div className="relative">
+          <div className={cn("relative", isEmptyStartState && "flex min-h-0 flex-1 flex-col")}>
             {!isEmptyStartState && scroll.showScrollToBottom && (
               <button
                 type="button"
