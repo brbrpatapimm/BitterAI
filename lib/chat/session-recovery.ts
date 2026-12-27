@@ -6,6 +6,7 @@ import path from "node:path";
 import type { ChatCompressionMessage } from "@/lib/bitter-guards";
 import { getBitterDataDir } from "@/lib/mcp-store";
 import { writeFileAtomicSync } from "@/lib/local-fs/atomic-write";
+import { projectMandatoryPromptBlock } from "@/lib/instructions/state";
 import {
   formatActiveContextStateBlock,
   reduceActiveContextState,
@@ -481,6 +482,7 @@ export function reconcileSessionAfterRestart(params: {
   conversationId: string;
   trustedMessages?: ChatCompressionMessage[];
   liveBackgroundJobIds?: ReadonlySet<string>;
+  forkEventSeq?: number;
   baseDataDir?: string;
 }): RestartReconciliationResult {
   const { snapshot, corrupted } = readSessionRecoverySnapshot(
@@ -543,12 +545,23 @@ export function reconcileSessionAfterRestart(params: {
 
   // Rebuild corrupted or interrupted compaction summary from trusted persisted messages
   if (rebuiltSummary || isSummaryCorrupted(snapshot.compactionBoundary)) {
-    const trusted = params.trustedMessages ?? [];
-    const state = reduceActiveContextState(trusted);
+    const rawTrusted = params.trustedMessages ?? [];
+    const trusted =
+      typeof params.forkEventSeq === "number" && params.forkEventSeq >= 0
+        ? rawTrusted.slice(0, params.forkEventSeq + 1)
+        : rawTrusted;
+    const state = reduceActiveContextState(trusted, {
+      conversationId: params.conversationId,
+      forkSequence: params.forkEventSeq,
+    });
     const mustKeep = formatMustKeepBlock(extractMustKeepFacts(trusted));
+    const instructionBlock = state.instructionState
+      ? projectMandatoryPromptBlock(state.instructionState)
+      : "";
     const activeBlock = formatActiveContextStateBlock(state);
     const rebuiltText = [
       mustKeep,
+      instructionBlock,
       activeBlock,
       '<context_summary tier="rebuilt-deterministic">\nRebuilt from trusted persisted events after interrupted or corrupted compaction.\n</context_summary>',
     ]

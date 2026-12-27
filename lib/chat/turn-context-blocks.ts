@@ -6,12 +6,19 @@ import { buildAutoMemoryPromptBlock, buildEffortAndStylePromptBlock, loadProject
 import { buildRelevantHabitsPromptBlock } from "@/lib/habits-engine";
 import { buildTieredProjectDocsContext } from "@/lib/project-docs-index";
 import { buildDynamicSessionDocsBlock } from "@/lib/session-docs";
+import {
+  buildUnifiedInstructionStateFromMessages,
+  filterRecalledMemoryBlockByInstructionState,
+  isUnifiedInstructionStateEnabled,
+  projectMandatoryPromptBlock,
+} from "@/lib/instructions/state";
 
 interface LoadTurnContextBlocksInput {
   liveCatalog: { models: import("@/lib/models").AvailableModel[]; live: boolean; };
   isLocalMode: boolean;
   localCwd: string;
   message: string;
+  historyRows?: Array<{ role?: string | null; content?: string | null }>;
   classifiedToolProfile: import("@/lib/token-optimizer").AgentToolProfile;
   agentPrefs: import("@/lib/agent-context").AgentPreferences;
   conversationId: string | undefined;
@@ -27,6 +34,7 @@ export function loadTurnContextBlocks({
   isLocalMode,
   localCwd,
   message,
+  historyRows,
   classifiedToolProfile,
   agentPrefs,
   conversationId,
@@ -70,10 +78,35 @@ export function loadTurnContextBlocks({
     isLocalMode && conversationId ? buildDynamicSessionDocsBlock(conversationId) : "";
   const autoMemoryBlock = buildAutoMemoryPromptBlock(rawWorkspaceScope || undefined);
   const bitterMemoryBlock = buildBitterMemoryPromptBlock();
-  const episodicMemoryRecall =
+  const rawEpisodicMemoryRecall =
     agentPrefs.autoMemoryEnabled && message.trim()
       ? buildEpisodicMemoryPromptBlock(message, workspaceMemoryScope, undefined, isLocalMode ? localCwd : undefined)
       : { block: "", count: 0 };
+
+  const orderedHistory = Array.isArray(historyRows) && historyRows.length > 0
+    ? [...historyRows]
+        .reverse()
+        .filter((r) => (r.role === "user" || r.role === "assistant") && String(r.content || "").trim())
+        .map((r) => ({ role: r.role as "user" | "assistant", content: String(r.content || "") }))
+    : [{ role: "user" as const, content: message }];
+  const instructionState = isUnifiedInstructionStateEnabled()
+    ? buildUnifiedInstructionStateFromMessages(orderedHistory, {
+        ownerKey: workspaceId || "local",
+        workspaceKey: workspaceMemoryScope,
+        conversationId: conversationId || "default",
+        branchId: "main",
+      })
+    : undefined;
+  const filteredRecall = instructionState
+    ? filterRecalledMemoryBlockByInstructionState(rawEpisodicMemoryRecall.block, instructionState)
+    : { block: rawEpisodicMemoryRecall.block, filteredCount: 0 };
+  const episodicMemoryRecall = {
+    block: filteredRecall.block,
+    count: Math.max(0, rawEpisodicMemoryRecall.count - filteredRecall.filteredCount),
+  };
+  const instructionStateBlock = instructionState
+    ? projectMandatoryPromptBlock(instructionState)
+    : "";
   const effortAndStyleBlock = buildEffortAndStylePromptBlock(effectiveEffort, agentPrefs);
   const planModeBlock = isPlanMode
     ? buildPlanModeDirective(planTrigger ?? "manual", planLang)
@@ -97,5 +130,7 @@ export function loadTurnContextBlocks({
     relevantHabits,
     dynamicSessionStateBlock,
     liveCatalogById,
+    instructionState,
+    instructionStateBlock,
   };
 }
