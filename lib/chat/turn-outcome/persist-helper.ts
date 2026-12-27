@@ -135,6 +135,20 @@ export function isEditAlreadySatisfied(
   return verifiedCleanPass && CONDITIONAL_FIX_PROMPT_RE.test(opts?.message || "");
 }
 
+const SHELL_VCS_ACTION_RE =
+  /\b(?:git\s+(?:add|commit|tag|branch|checkout|switch|merge|rebase|cherry-pick|push|pull|stash|reset|revert|mv|rm|init)|gh\s+(?:pr|release|issue)\s+(?:create|merge|close|edit|comment))\b/i;
+
+function hasSuccessfulShellVcsAction(items: AgentToolItem[]): boolean {
+  return items.some(
+    (item) =>
+      item.kind === "run_command" &&
+      item.status === "executed" &&
+      item.exitCode === 0 &&
+      typeof item.command === "string" &&
+      SHELL_VCS_ACTION_RE.test(item.command)
+  );
+}
+
 const SHELL_FILE_MUTATION_RE =
   /\b(?:Set-Content|Add-Content|Out-File|Copy-Item|Move-Item|Remove-Item)\b|\[(?:System\.)?IO\.File\]::Write(?:AllText|AllLines|AllBytes)|\b(?:fs\.)?(?:writeFile|appendFile)(?:Sync)?\s*\(|\bwrite_(?:text|bytes)\s*\(|\bopen\s*\([^)]*['"][wa]\+?['"]|\bsed\s+-i\b/i;
 
@@ -218,6 +232,7 @@ export function buildPersistedTurnOutcome(params: {
     rejectedProposalsCount: patchInspect.manifest.rejectedPaths.length,
     alreadySatisfied:
       Boolean(toolTurn.hadSessionDocWrite) ||
+      (appliedCount === 0 && failedEdits === 0 && hasSuccessfulShellVcsAction(collectedToolItems)) ||
       isEditAlreadySatisfied(
         taskKind,
         appliedCount,

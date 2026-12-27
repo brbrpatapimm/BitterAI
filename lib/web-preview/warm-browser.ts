@@ -110,8 +110,9 @@ async function launchWarmBrowserProcess(
   );
 
   let ready = false;
-  for (let attempt = 0; attempt < 45; attempt++) {
-    await new Promise((r) => setTimeout(r, 120));
+  for (let attempt = 0; attempt < 100; attempt++) {
+    if (child.exitCode !== null) break;
+    await new Promise((r) => setTimeout(r, 150));
     if (await isWarmBrowserAlive(port)) {
       ready = true;
       break;

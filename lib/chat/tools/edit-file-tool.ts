@@ -228,9 +228,9 @@ function runLocalEditOperation(params: {
       rawPath,
       rawEdits.map((item: unknown) => {
         const rec = (item && typeof item === "object" ? item : {}) as Record<string, unknown>;
-        const sAnc = String(rec.start_anchor ?? rec.startAnchor ?? "").trim();
-        const eAnc = String(rec.end_anchor ?? rec.endAnchor ?? "").trim();
-        const insAnc = String(rec.insert_after ?? rec.insertAfter ?? "").trim();
+        const sAnc = String(rec.start_anchor ?? rec.startAnchor ?? rec.StartAnchor ?? "").trim();
+        const eAnc = String(rec.end_anchor ?? rec.endAnchor ?? rec.EndAnchor ?? "").trim();
+        const insAnc = String(rec.insert_after ?? rec.insertAfter ?? rec.InsertAfter ?? "").trim();
         return {
           ...(sAnc ? { start_anchor: sAnc } : {}),
           ...(eAnc ? { end_anchor: eAnc } : {}),
@@ -327,6 +327,20 @@ export async function handleEditFile(context: ToolExecutionContext): Promise<Too
         applied: false,
         path: rawPath,
         error: "Malformed JSON in 'edits' parameter. Retry with a single-edit call using separate 'target' and 'replacement' parameters (not a JSON array), or ensure valid JSON escaping.",
+      }),
+    });
+  } else if (!rawEdits && !target && !startAnchor && !insertAfter) {
+    const receivedKeys = Object.keys(args).filter((k) => k !== "path" && k !== "Path").join(", ");
+    const diagErr = `Target text cannot be empty (received keys: ${receivedKeys || "none"}). Pass exact 'target' and 'replacement' strings, or an 'edits' array, or use write_file for full-file writes.`;
+    send("tool_call", { name: "edit_file", path: rawPath });
+    recordToolEditFailure(toolTurn, diagErr, false);
+    chatMessages.push({
+      role: "tool",
+      tool_call_id: call.id,
+      content: JSON.stringify({
+        applied: false,
+        path: rawPath,
+        error: diagErr,
       }),
     });
   } else {
