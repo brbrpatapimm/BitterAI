@@ -250,7 +250,7 @@ export function upsertEpisodicMemory(
           `SELECT * FROM episodic_memories
            WHERE scope = ? AND topic_key = ? AND status = 'active'
              AND (expires_at IS NULL OR expires_at > ?)
-             AND (category IN ('preference','decision','pitfall') OR topic_key LIKE 'repo-rule-%')
+             AND (category IN ('preference','decision','fact','pitfall') OR topic_key LIKE 'repo-rule-%')
            ORDER BY last_used_at DESC LIMIT 5`
         )
         .all(scope, topicKey, now)
@@ -749,14 +749,7 @@ export function correctEpisodicMemory(params: {
 }
 
 export function getEpisodicScopeGeneration(scope: string, baseDataDir?: string): number {
-  const cleanScope = (scope || "").trim();
-  if (!cleanScope) return 1;
-  const db = openMemoryIndexDb(baseDataDir);
-  if (!db) return 1;
-  const row = db
-    .prepare(`SELECT generation FROM episodic_scope_generations WHERE scope = ?`)
-    .get(cleanScope);
-  return Number(row?.generation ?? 1);
+  return getMemoryScopeGeneration(scope, baseDataDir);
 }
 
 export function countScopedActiveMemories(
