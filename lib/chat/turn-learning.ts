@@ -1,4 +1,6 @@
 import { persistTurnTrace } from "@/lib/chat/turn-state";
+import { getBitterDataDir } from "@/lib/mcp-store";
+import { getBitterSkillsDir } from "@/lib/skills/types";
 import { reportSwallowedError } from "@/lib/metrics/swallowed-errors";
 import { reflectAndLearnFromTurn } from "@/lib/self-learning";
 import { readAgentPreferences } from "@/lib/agent-context";
@@ -99,6 +101,8 @@ export function learnFromChatTurn({
         assistantReply: finalContentText,
         previousTurnSkills: prevSkillNames,
         cwd: isLocalMode ? localCwd : undefined,
+        baseDataDir: getBitterDataDir(),
+        skillsDir: getBitterSkillsDir(),
         ownerId: ownerId || undefined,
         receiptId: learningEvidence.receiptId ?? undefined,
         learningEvidence,

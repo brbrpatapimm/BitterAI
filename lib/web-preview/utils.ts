@@ -1,9 +1,9 @@
 import fs from "node:fs";
 import http from "node:http";
-import os from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { resolveLocalPath } from "@/lib/local-fs";
+import { getBitterDataDir } from "@/lib/mcp-store";
 
 export function findInstalledChromiumBinary(): string | null {
   const localAppData = process.env.LOCALAPPDATA || "";
@@ -59,7 +59,7 @@ export function normalizePreviewTargetUrl(
 }
 
 export function getPreviewOutputDir(): string {
-  const dir = path.join(os.homedir(), ".bitter-ai", "previews");
+  const dir = path.join(getBitterDataDir(), "previews");
   fs.mkdirSync(dir, { recursive: true });
   return dir;
 }
@@ -112,8 +112,9 @@ function pruneScreenCapCache(cacheDir: string): void {
  */
 export function pruneBitterTempArtifacts(): void {
   try {
-    prunePreviewFolder(path.join(os.homedir(), ".bitter-ai", "previews"));
-    pruneScreenCapCache(path.join(os.homedir(), ".bitter-ai", "cache"));
+    const baseDir = getBitterDataDir();
+    prunePreviewFolder(path.join(baseDir, "previews"));
+    pruneScreenCapCache(path.join(baseDir, "cache"));
   } catch {
     // Non-critical housekeeping
   }
