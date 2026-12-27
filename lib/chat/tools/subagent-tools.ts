@@ -3,6 +3,8 @@ import { createTeamBudgetLedger, MAX_PARALLEL_SUBAGENTS, resumeSubagentSession, 
 import { runGitWorktreeTournament } from "@/lib/tournament-solver";
 import type { SubagentGroupItem } from "@/lib/types";
 
+import { getForbiddenEditTargets, isReadOnlyInstructionState } from "@/lib/instructions/enforcement";
+import type { UnifiedInstructionState } from "@/lib/instructions/state";
 import { invalidateTurnVerification, type ToolExecutionContext, type ToolExecutionResult, type ToolTurnState } from "./context";
 import { computeWorkspaceContentFingerprint } from "@/lib/chat/turn-outcome/evidence";
 import type { TournamentSolveResult } from "@/lib/tournament/types";
@@ -92,16 +94,23 @@ export async function handleSpawnSubagents(context: ToolExecutionContext): Promi
         : Array.isArray(rec.files)
           ? rec.files.map(String)
           : [];
-      const rawForbidden = Array.isArray(rec.forbidden_targets)
-        ? rec.forbidden_targets.map(String)
-        : [];
+      const inheritedForbidden = getForbiddenEditTargets(
+        (context as { instructionState?: UnifiedInstructionState }).instructionState
+      );
+      const readOnlyByInstruction = isReadOnlyInstructionState(
+        (context as { instructionState?: UnifiedInstructionState }).instructionState
+      );
+      const rawForbidden = [
+        ...(Array.isArray(rec.forbidden_targets) ? rec.forbidden_targets.map(String) : []),
+        ...inheritedForbidden,
+      ];
       const perms = resolveChildPermissions({
-        role: mapPresetToRole(rawPreset, Boolean(rec.allow_write)),
+        role: mapPresetToRole(rawPreset, !readOnlyByInstruction && Boolean(rec.allow_write)),
         parent: {
-          allowWrite: !isPlanMode && Boolean(rec.allow_write),
+          allowWrite: !isPlanMode && !readOnlyByInstruction && Boolean(rec.allow_write),
           allowVerify: !isPlanMode,
-          allowShell: !isPlanMode && Boolean(rec.allow_write),
-          isPlanOnly: isPlanMode,
+          allowShell: !isPlanMode && !readOnlyByInstruction && Boolean(rec.allow_write),
+          isPlanOnly: isPlanMode || readOnlyByInstruction,
           forbiddenTargets: rawForbidden,
         },
         requestedTargets: rawTargets,

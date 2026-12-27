@@ -1,6 +1,8 @@
 import { readAliasedValue } from "@/lib/chat/tools/arguments";
 import { isOneOf } from "@/lib/chat/tools/arguments";
 import { extractVerifyErrorWindow, isVerificationCommand } from "@/lib/swe-diagnostics";
+import { isReadOnlyInstructionState } from "@/lib/instructions/enforcement";
+import type { UnifiedInstructionState } from "@/lib/instructions/state";
 import type { PreparedChatTurn } from "@/lib/chat/prepare-chat-turn";
 
 interface VerifyToolStepInput {
@@ -21,6 +23,7 @@ interface VerifyToolStepInput {
   send: import("@/lib/chat/sse-emitter").ChatSseEmitter;
   turnLoopStartedAt: number;
   step: number;
+  instructionState?: UnifiedInstructionState;
 }
 
 function didRunVerification(toolName: string, result: Record<string, unknown>): boolean {
@@ -52,6 +55,7 @@ export function verifyToolStep({
     send,
     turnLoopStartedAt,
     step,
+    instructionState,
    }: VerifyToolStepInput) {
   const stepHadError = traceRecorder.hadToolErrorSince(stepToolStartIdx);
   turnProgress.lastStepHadToolError = stepHadError;
@@ -174,6 +178,9 @@ export function verifyToolStep({
   recordProgressAndPacing();
   const enforceActionPacing = () => {
     const elapsedBeforeEditMs = Date.now() - turnLoopStartedAt;
+    if (isReadOnlyInstructionState(instructionState)) {
+      return;
+    }
     if (
       !toolTurn.hadFileEdits &&
       !isPlanMode &&

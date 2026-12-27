@@ -1,6 +1,14 @@
 import { redactSecrets } from "@/lib/secret-mask";
 import type { ChatCompressionMessage } from "@/lib/bitter-guards";
 import {
+  classifyClauseSpeechAct,
+  isExceptionAllowClause,
+  isInformalProhibitionClause,
+  isPackageManagerPreferenceClause,
+  isReadOnlyDirectiveClause,
+  normalizeInformalDirectiveText,
+} from "@/lib/instructions/normalizer";
+import {
   type ConstraintOperation,
   compactLongClausePreservingImportant,
   detectConstraintOperation,
@@ -27,6 +35,7 @@ export interface MustKeepFact {
   target?: string;
   targetKind?: "file" | "folder" | "global";
   operation?: ConstraintOperation;
+  effect?: "deny" | "allow";
   sourceText?: string;
   text: string;
   superseded: boolean;
@@ -66,7 +75,7 @@ export interface CompactedTerminalLog {
 }
 
 const CONSTRAINT_RE = /\b(?:do not|don't|never|jangan|dilarang|must not|forbidden)\b/i;
-const LIFT_CONSTRAINT_RE = /\b(?:boleh\s+(?:edit|ubah|sentuh|modify)|bebas\s+(?:edit|ubah)|you\s+may\s+(?:edit|modify)|allow\s+editing|cancel\s+(?:all\s+)?restriction|cabut\s+(?:semua\s+)?larangan|batalkan\s+(?:semua\s+)?larangan|hapus\s+(?:semua\s+)?larangan|lift\s+(?:all\s+)?restriction|revoke\s+(?:all\s+)?restriction|all\s+restrictions\s+(?:are\s+)?(?:lifted|cancelled|canceled|removed)|tidak\s+ada\s+larangan\s+lagi)\b/i;
+const LIFT_CONSTRAINT_RE = /\b(?:boleh\s+(?:di)?(?:edit|ubah|sentuh|modify)|sudah\s+boleh\s+(?:di)?(?:edit|ubah|sentuh|modify)|bebas\s+(?:di)?(?:edit|ubah)|you\s+may\s+(?:edit|modify)|allow\s+editing|cancel\s+(?:all\s+)?restriction|cabut\s+(?:semua\s+)?larangan|batalkan\s+(?:semua\s+)?larangan|hapus\s+(?:semua\s+)?larangan|lift\s+(?:all\s+)?restriction|revoke\s+(?:all\s+)?restriction|all\s+restrictions\s+(?:are\s+)?(?:lifted|cancelled|canceled|removed)|tidak\s+ada\s+larangan\s+lagi)\b/i;
 const CORRECTION_RE = /\b(?:actually|correction|instead|koreksi|ganti|ubah|berubah|mulai sekarang|from now on|switch to)\b/i;
 const DECISION_RE = /\b(?:decided|decision|we will|pilih|keputusan|sepakat|use\s+[a-z0-9-]+)\b/i;
 const OPEN_TASK_RE = /\b(?:todo|remaining|pending|still need|tersisa|tertunda|belum selesai|open task|tambah(?:kan)?\s+(?:tugas|pekerjaan|task)|new\s+task)\b/i;
@@ -156,6 +165,9 @@ const TASK_STOPWORDS = new Set([
 ]);
 
 function applyClauseSupersession(facts: MustKeepFact[], clause: string, turnIndex: number): void {
+  const act = classifyClauseSpeechAct(clause);
+  if (act === "meta_quote" || act === "question") return;
+  if (isExceptionAllowClause(clause)) return; // Handled as narrow exception, never lifts parent folder lock
   if (LIFT_CONSTRAINT_RE.test(clause)) {
     const activeConstraints = facts.filter((f) => f.kind === "constraint" && !f.superseded);
     const revokeAll = isExplicitRevokeAllClause(clause);
@@ -225,28 +237,88 @@ export function extractMustKeepFacts(messages: ChatCompressionMessage[]): MustKe
       const clauses = splitConstraintClauses(raw);
       for (let clauseIndex = 0; clauseIndex < clauses.length; clauseIndex++) {
         const clause = clauses[clauseIndex];
+        const speechAct = classifyClauseSpeechAct(clause);
+        if (speechAct === "meta_quote") continue;
+        if (speechAct === "question") {
+          const scopedTargets = extractScopedTargets(clause);
+          if (scopedTargets.length > 0) {
+            for (const t of scopedTargets) {
+              pushUniqueFact(facts, {
+                id: `q:${t.kind}:${t.normalized}:${i}:${clauseIndex}`,
+                kind: "constraint",
+                source: "user",
+                turnIndex: i,
+                clauseIndex,
+                target: t.normalized,
+                targetKind: t.kind,
+                operation: detectConstraintOperation(clause),
+                effect: "deny",
+                sourceText: clause.slice(0, 240),
+                text: clause.slice(0, 240),
+                superseded: false,
+                needsClarification: true,
+              });
+            }
+          }
+          continue;
+        }
+        const normalizedClause = normalizeInformalDirectiveText(clause).analysisText;
         applyClauseSupersession(facts, clause, i);
         const scopedTargets = extractScopedTargets(clause).map((t) => t.raw);
         const safeClause = compactLongClausePreservingImportant(clause, 280, scopedTargets);
-        if (CONSTRAINT_RE.test(clause)) {
-          for (const unit of expandConstraintClauseToUnits(clause, clauseIndex)) {
+
+        // Narrow exception (e.g., "Kecuali lib/ui.ts boleh diedit.") keeps parent folder locked for siblings
+        if (isExceptionAllowClause(clause)) {
+          for (const t of extractScopedTargets(clause)) {
             pushUniqueFact(facts, {
-              id: unit.id,
+              id: `exc:edit:${t.kind}:${t.normalized}`,
+              kind: "constraint",
+              source: "user",
+              turnIndex: i,
+              clauseIndex,
+              target: t.normalized,
+              targetKind: t.kind,
+              operation: "edit",
+              effect: "allow",
+              sourceText: safeClause,
+              text: safeClause,
+              superseded: false,
+            });
+          }
+          continue;
+        }
+
+        const isPmPref = isPackageManagerPreferenceClause(clause);
+        const isConstraint =
+          speechAct !== "double_negative_positive" &&
+          !isPmPref &&
+          (CONSTRAINT_RE.test(normalizedClause) ||
+            isInformalProhibitionClause(clause) ||
+            isReadOnlyDirectiveClause(clause));
+
+        if (isConstraint) {
+          const isReadOnly = isReadOnlyDirectiveClause(clause);
+          const units = expandConstraintClauseToUnits(clause, clauseIndex);
+          for (const unit of units) {
+            const effectiveOp = isReadOnly && unit.operation === "general" ? "edit" : unit.operation;
+            pushUniqueFact(facts, {
+              id: `c:${effectiveOp}:${unit.targetKind}:${unit.target ?? unit.text.toLowerCase().slice(0, 48)}`,
               kind: "constraint",
               source: "user",
               turnIndex: i,
               clauseIndex,
               target: unit.target,
               targetKind: unit.targetKind,
-              operation: unit.operation,
+              operation: effectiveOp,
+              effect: "deny",
               sourceText: unit.sourceText,
               text: unit.text,
               superseded: false,
             });
           }
         }
-        if (CORRECTION_RE.test(clause)) {
-          const topic = detectCorrectionTopic(clause);
+        if (CORRECTION_RE.test(normalizedClause) || isPmPref) {
+          const topic = detectCorrectionTopic(normalizedClause);
           if (topic === "language") latestLanguageCorrectionIdx = i;
           // Topic-scoped supersession: newer user correction on the same topic supersedes older ones
           if (topic !== "general") {
@@ -272,7 +344,7 @@ export function extractMustKeepFacts(messages: ChatCompressionMessage[]): MustKe
             superseded: false,
           });
         }
-        if (OPEN_TASK_RE.test(clause) && !TASK_DONE_RE.test(clause)) {
+        if (OPEN_TASK_RE.test(normalizedClause) && !TASK_DONE_RE.test(normalizedClause)) {
           pushUniqueFact(facts, {
             kind: "open_task",
             source: "user",
