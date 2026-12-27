@@ -15,6 +15,14 @@ import {
   openMemoryIndexDb,
 } from "@/lib/memory/db";
 import {
+  buildHybridConceptFtsQuery,
+  clipPreservingNegation,
+  extractQueryIdentifiersAndTerms,
+  isHybridRetrievalEnabled,
+  reciprocalRankFuse,
+  type RetrievalArm,
+} from "@/lib/memory/hybrid-retrieval";
+import {
   MEMORY_DELETION_SCOPE_NOTICE,
   MEMORY_TTL_MS,
   buildRecallReason,
@@ -356,6 +364,7 @@ export function recallRelevantMemories(
     baseDataDir?: string;
     touchHits?: boolean;
     nowMs?: number;
+    retrievalArm?: RetrievalArm;
   }
 ): EpisodicMemoryRecord[] {
   const db = openMemoryIndexDb(options?.baseDataDir);
@@ -363,62 +372,95 @@ export function recallRelevantMemories(
 
   const limit = Math.min(Math.max(options?.limit ?? 5, 1), 15);
   const ftsQuery = buildFtsQuery(query);
-  if (!ftsQuery) return [];
+  const useR1 = (options?.retrievalArm ?? (isHybridRetrievalEnabled() ? "r1" : "r0")) === "r1";
+  const concept = useR1 ? buildHybridConceptFtsQuery(query) : { ftsQuery: "", matchedGroups: [] };
+  if (!ftsQuery && !concept.ftsQuery) return [];
 
   const wsScope = options?.workspaceScope?.trim() || "";
   const now = options?.nowMs ?? Date.now();
+  const queryStmt = db.prepare(
+    `SELECT m.*, bm25(episodic_memories_fts) AS bm25_rank
+     FROM episodic_memories_fts f
+     JOIN episodic_memories m ON m.id = f.rowid
+     WHERE episodic_memories_fts MATCH ?
+       AND m.status = 'active'
+       AND (m.expires_at IS NULL OR m.expires_at > ?)
+       AND (m.scope = 'global' OR m.scope = ?)
+     ORDER BY bm25_rank ASC
+     LIMIT ?`
+  );
 
-  let rows: Array<Record<string, unknown>> = [];
-  try {
-    rows = db
-      .prepare(
-        `SELECT m.*, bm25(episodic_memories_fts) AS bm25_rank
-         FROM episodic_memories_fts f
-         JOIN episodic_memories m ON m.id = f.rowid
-         WHERE episodic_memories_fts MATCH ?
-           AND m.status = 'active'
-           AND (m.expires_at IS NULL OR m.expires_at > ?)
-           AND (m.scope = 'global' OR m.scope = ?)
-         ORDER BY bm25_rank ASC
-         LIMIT ?`
-      )
-      .all(ftsQuery, now, wsScope || "global", limit * 3);
-  } catch {
-    return [];
-  }
-
-  if (rows.length === 0) return [];
+  const runFilteredRows = (rawFts: string): Array<Record<string, unknown>> => {
+    if (!rawFts) return [];
+    try {
+      return queryStmt.all(rawFts, now, wsScope || "global", limit * 3);
+    } catch {
+      return [];
+    }
+  };
 
   const staleIds: number[] = [];
-  const scored: EpisodicMemoryRecord[] = [];
-  for (const r of rows) {
-    const rec = mapEpisodicRow(r);
-    const codeVerdict = checkCodeFactVerification(rec, options?.workspaceRoot);
-    if (codeVerdict === "stale_on_disk") {
-      staleIds.push(rec.id);
-      continue;
+  const scoreRowBatch = (batch: Array<Record<string, unknown>>, isConceptOnly: boolean): EpisodicMemoryRecord[] => {
+    const out: EpisodicMemoryRecord[] = [];
+    for (const r of batch) {
+      const rec = mapEpisodicRow(r);
+      const codeVerdict = checkCodeFactVerification(rec, options?.workspaceRoot);
+      if (codeVerdict === "stale_on_disk") {
+        staleIds.push(rec.id);
+        continue;
+      }
+      if (codeVerdict === "withhold_unverifiable") continue;
+      // Protect exact identifiers in R1 so shattered tokens (e.g., "ALPHA_ONLY_441" -> "only")
+      // never trigger false-positive hits on unrelated records.
+      if (useR1) {
+        const { identifiers, naturalTerms } = extractQueryIdentifiersAndTerms(query);
+        const hay = `${rec.title} ${rec.content}`.toLowerCase();
+        if (identifiers.length > 0 && (isConceptOnly || naturalTerms.length === 0)) {
+          if (!identifiers.some((id) => hay.includes(id))) {
+            continue;
+          }
+        }
+      }
+      const bm25Norm = Math.min(1, Math.abs(Number(r.bm25_rank ?? 0)) / 10);
+      const ageDays = Math.max(0, (now - rec.lastUsedAt) / (1000 * 60 * 60 * 24));
+      const recencyBoost = 1 / (1 + ageDays / 14);
+      const scopeBoost = wsScope && rec.scope === wsScope ? 1 : 0.4;
+      const categoryBoost = rec.category === "preference" || rec.category === "pitfall" ? 0.12 : 0;
+      const trustBoost =
+        rec.sourceKind === "user_confirmed" ? 0.08 : rec.memoryKind === "hypothesis" ? -0.06 : 0;
+      const score =
+        bm25Norm * 0.5 +
+        rec.confidence * 0.22 +
+        recencyBoost * 0.16 +
+        scopeBoost * 0.12 +
+        categoryBoost +
+        trustBoost;
+      if (options?.minScore !== undefined && score < options.minScore) continue;
+      out.push({ ...rec, score, recallReason: buildRecallReason(rec, wsScope) });
     }
-    if (codeVerdict === "withhold_unverifiable") {
-      continue;
-    }
-    const bm25Norm = Math.min(1, Math.abs(Number(r.bm25_rank ?? 0)) / 10);
-    const ageDays = Math.max(0, (now - rec.lastUsedAt) / (1000 * 60 * 60 * 24));
-    const recencyBoost = 1 / (1 + ageDays / 14);
-    const scopeBoost = wsScope && rec.scope === wsScope ? 1 : 0.4;
-    const categoryBoost = rec.category === "preference" || rec.category === "pitfall" ? 0.12 : 0;
-    const trustBoost =
-      rec.sourceKind === "user_confirmed" ? 0.08 : rec.memoryKind === "hypothesis" ? -0.06 : 0;
-    const score =
-      bm25Norm * 0.5 +
-      rec.confidence * 0.22 +
-      recencyBoost * 0.16 +
-      scopeBoost * 0.12 +
-      categoryBoost +
-      trustBoost;
-    if (options?.minScore !== undefined && score < options.minScore) {
-      continue;
-    }
-    scored.push({ ...rec, score, recallReason: buildRecallReason(rec, wsScope) });
+    return out;
+  };
+
+  const lexicalScored = scoreRowBatch(runFilteredRows(ftsQuery), false);
+  let top: EpisodicMemoryRecord[] = [];
+  if (useR1 && concept.ftsQuery) {
+    const conceptScored = scoreRowBatch(runFilteredRows(concept.ftsQuery), true);
+    lexicalScored.sort((a, b) => (b.score ?? 0) - (a.score ?? 0));
+    conceptScored.sort((a, b) => (b.score ?? 0) - (a.score ?? 0));
+    const fused = reciprocalRankFuse(
+      [
+        { items: lexicalScored, weight: 1.4 },
+        { items: conceptScored, weight: 0.9 },
+      ],
+      60
+    );
+    top = fused.slice(0, limit).map((f) => ({
+      ...f.item,
+      score: Math.max(f.item.score ?? 0, f.rrfScore * 20),
+    }));
+  } else {
+    lexicalScored.sort((a, b) => (b.score ?? 0) - (a.score ?? 0));
+    top = lexicalScored.slice(0, limit);
   }
 
   if (staleIds.length > 0) {
@@ -426,10 +468,7 @@ export function recallRelevantMemories(
     for (const staleId of staleIds) supersedeStmt.run(staleId);
   }
 
-  if (scored.length === 0) return [];
-
-  scored.sort((a, b) => (b.score ?? 0) - (a.score ?? 0));
-  const top = scored.slice(0, limit);
+  if (top.length === 0) return [];
 
   if (options?.touchHits !== false && top.length > 0) {
     // Reading never updates confirmed_at; it only records hit count and last_used_at.
@@ -1078,7 +1117,7 @@ export function buildEpisodicMemoryPromptBlock(
   let totalChars = 0;
   for (const m of recalled) {
     const tag = formatPromptMemoryTag(m);
-    const line = `- [${tag}] ${m.title}: ${m.content.replace(/\s+/g, " ").trim().slice(0, 240)}`;
+    const line = `- [${tag}] ${m.title}: ${clipPreservingNegation(m.content, 240)}`;
     if (totalChars + line.length > 1450) break;
     lines.push(line);
     totalChars += line.length;
