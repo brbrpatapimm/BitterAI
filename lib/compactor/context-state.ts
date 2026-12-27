@@ -10,6 +10,10 @@ import {
   isExplicitRevokeAllClause,
 } from "@/lib/compactor/constraint-targets";
 import {
+  buildUnifiedInstructionStateFromMessages,
+  type UnifiedInstructionState,
+} from "@/lib/instructions/state";
+import {
   buildToolCallMetaMap,
   extractContentText,
   type DeadEndEntry,
@@ -46,6 +50,7 @@ export interface ActiveContextState {
     fileVersions: TrackedFileVersion[];
     runningJobs: TrackedBackgroundJob[];
   };
+  instructionState?: UnifiedInstructionState;
 }
 
 export interface SummaryValidationResult {
@@ -254,7 +259,14 @@ function recordAssistantToolCallMetadata(
  */
 export function reduceActiveContextState<T extends ChatCompressionMessage>(
   messages: T[],
-  options?: { deadEnds?: DeadEndEntry[] }
+  options?: {
+    deadEnds?: DeadEndEntry[];
+    ownerKey?: string;
+    workspaceKey?: string;
+    conversationId?: string;
+    branchId?: string;
+    forkSequence?: number;
+  }
 ): ActiveContextState {
   const allFacts = extractMustKeepFacts(messages);
   const projectRules = new Set<string>();
@@ -329,6 +341,13 @@ export function reduceActiveContextState<T extends ChatCompressionMessage>(
       fileVersions: Array.from(fileVersions.values()).slice(-16),
       runningJobs: Array.from(runningJobs.values()).slice(-8),
     },
+    instructionState: buildUnifiedInstructionStateFromMessages(messages, {
+      ownerKey: options?.ownerKey ?? "local",
+      workspaceKey: options?.workspaceKey ?? "default",
+      conversationId: options?.conversationId ?? "default",
+      branchId: options?.branchId ?? "main",
+      forkSequence: options?.forkSequence,
+    }),
   };
 }
 

@@ -441,6 +441,7 @@ export async function semanticCompactConversationHistory<T extends ChatCompressi
   const cleanSummary = rawSummaryBlock
     .replace(/<must_keep_facts[\s\S]*?<\/must_keep_facts>\s*/gi, "")
     .replace(/<active_context_state[\s\S]*?<\/active_context_state>\s*/gi, "")
+    .replace(/<instruction_state[\s\S]*?<\/instruction_state>\s*/gi, "")
     .trim();
   const summaryBlock = authoritativePrefix ? `${authoritativePrefix}\n\n${cleanSummary}` : cleanSummary;
 
