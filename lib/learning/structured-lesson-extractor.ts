@@ -12,6 +12,7 @@ import {
   upsertEpisodicMemory,
   type EpisodicMemoryCategory,
 } from "@/lib/memory-index";
+import { getLearningPolicy } from "@/lib/learning/lesson-candidates-store";
 import { redactSecrets } from "@/lib/secret-mask";
 
 export const structuredLessonSchema = z.object({
@@ -32,6 +33,9 @@ export type PendingLessonStatus = "pending_approval" | "approved" | "rejected" |
 export interface PendingLessonRecord extends StructuredLesson {
   id: string;
   workspaceScope: string;
+  proposedScope?: "global" | "repo";
+  ownerId?: string;
+  scopeGeneration?: number;
   topicKey: string;
   contentHash: string;
   status: PendingLessonStatus;
@@ -144,13 +148,37 @@ export function evaluateHermesLessonSaveFilter(params: {
   };
 }
 
+/** Strips code fences / raw stdout bursts and masks secrets before sending text to an extractor. */
+export function sanitizeExtractorText(
+  raw: string,
+  maxChars: number,
+  knownSecrets?: string[]
+): { text: string; hadSecrets: boolean; safe: boolean } {
+  const withoutRawStdout = (raw || "")
+    .replace(/```(?:log|console|shell|bash|powershell|ps1|txt)?[\s\S]*?```/gi, "[command output omitted]")
+    .replace(/\r?\n/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+  const masked = redactSecrets(withoutRawStdout, knownSecrets);
+  const hadSecrets = masked !== withoutRawStdout;
+  const clipped = masked.slice(0, maxChars);
+  const safe = !hadSecrets && scanMemorySafety(clipped).safe;
+  return { text: clipped, hadSecrets, safe };
+}
+
 /** Builds a compact fixed-schema extraction prompt for a small fast model. */
 export function buildStructuredLessonExtractorPrompt(params: {
   userMessage: string;
   assistantReply: string;
   verificationPassed: boolean;
   verificationSummary?: string;
+  knownSecrets?: string[];
 }): string {
+  const safeUser = sanitizeExtractorText(params.userMessage, 600, params.knownSecrets).text;
+  const safeReply = sanitizeExtractorText(params.assistantReply, 600, params.knownSecrets).text;
+  const safeVer = params.verificationSummary
+    ? sanitizeExtractorText(params.verificationSummary, 240, params.knownSecrets).text
+    : "";
   return [
     "Extract AT MOST ONE durable lesson from this turn, or return literal `null` if none applies.",
     "Rules:",
@@ -161,9 +189,9 @@ export function buildStructuredLessonExtractorPrompt(params: {
     '{"situation":"...","action":"...","evidence":"...","scope":"global|repo","kind":"user_correction|verified_fix","topicKey":"short-kebab-key","replacesTopicKey":"optional-old-key","category":"preference|fact|pitfall|workflow|decision"}',
     "",
     `verificationPassed: ${params.verificationPassed ? "true" : "false"}`,
-    params.verificationSummary ? `verificationSummary: ${params.verificationSummary.slice(0, 240)}` : "",
-    `userMessage: ${params.userMessage.replace(/\s+/g, " ").trim().slice(0, 600)}`,
-    `assistantReply: ${params.assistantReply.replace(/\s+/g, " ").trim().slice(0, 600)}`,
+    safeVer ? `verificationSummary: ${safeVer}` : "",
+    `userMessage: ${safeUser}`,
+    `assistantReply: ${safeReply}`,
   ]
     .filter(Boolean)
     .join("\n");
@@ -175,6 +203,7 @@ export async function extractLessonWithSmallModel(params: {
   assistantReply: string;
   verificationPassed: boolean;
   verificationSummary?: string;
+  knownSecrets?: string[];
   completer: SmallModelCompleter;
 }): Promise<{ ok: true; lesson: StructuredLesson | null } | { ok: false; reason: string }> {
   const prompt = buildStructuredLessonExtractorPrompt(params);
@@ -198,6 +227,9 @@ export async function extractLessonWithSmallModel(params: {
 export function stagePendingLesson(params: {
   lesson: StructuredLesson;
   workspaceScope: string;
+  ownerId?: string;
+  scopeGeneration?: number;
+  allowGlobalPromotion?: boolean;
   verificationPassed?: boolean;
   baseDataDir?: string;
   nowMs?: number;
@@ -214,8 +246,14 @@ export function stagePendingLesson(params: {
   });
   if (!filtered.ok) return { ok: false, action: "rejected", reason: filtered.reason };
 
+  // Honor original session workspaceScope even if the model proposed "global" unless explicit promotion is enabled.
+  const rawScope = (params.workspaceScope || "global").trim();
+  const isRepoBound = rawScope.length > 0 && rawScope.toLowerCase() !== "global";
   const effectiveScope =
-    filtered.sanitized.scope === "global" ? "global" : (params.workspaceScope || "global").trim();
+    filtered.sanitized.scope === "global" && (!isRepoBound || params.allowGlobalPromotion === true)
+      ? "global"
+      : rawScope;
+  const proposedScope = filtered.sanitized.scope;
   const records = readPendingStore(params.baseDataDir);
   const now = params.nowMs ?? Date.now();
 
@@ -223,7 +261,8 @@ export function stagePendingLesson(params: {
     (r) =>
       r.status === "pending_approval" &&
       r.workspaceScope === effectiveScope &&
-      r.contentHash === filtered.contentHash
+      r.contentHash === filtered.contentHash &&
+      (r.ownerId ?? "") === (params.ownerId ?? "")
   );
   if (dup) {
     dup.evidence = filtered.sanitized.evidence;
@@ -243,6 +282,7 @@ export function stagePendingLesson(params: {
     if (
       r.status === "pending_approval" &&
       r.workspaceScope === effectiveScope &&
+      (r.ownerId ?? "") === (params.ownerId ?? "") &&
       conflictKeys.has(r.topicKey)
     ) {
       r.status = "superseded";
@@ -254,8 +294,14 @@ export function stagePendingLesson(params: {
 
   const record: PendingLessonRecord = {
     ...filtered.sanitized,
+    scope: effectiveScope === "global" ? "global" : "repo",
     id: newId,
     workspaceScope: effectiveScope,
+    ...(proposedScope !== (effectiveScope === "global" ? "global" : "repo")
+      ? { proposedScope }
+      : {}),
+    ...(params.ownerId ? { ownerId: params.ownerId.trim() } : {}),
+    ...(typeof params.scopeGeneration === "number" ? { scopeGeneration: params.scopeGeneration } : {}),
     topicKey: filtered.topicKey,
     contentHash: filtered.contentHash,
     status: "pending_approval",
@@ -284,6 +330,7 @@ export function listPendingLessons(params?: {
 /** Approves a pending lesson and commits it into SQLite FTS5 episodic memory (superseding conflicts). */
 export function approvePendingLesson(params: {
   id: string;
+  ownerId?: string;
   baseDataDir?: string;
   nowMs?: number;
 }): { ok: boolean; record?: PendingLessonRecord; memoryId?: number; reason?: string } {
@@ -292,6 +339,29 @@ export function approvePendingLesson(params: {
   if (!rec) return { ok: false, reason: "Pending lesson not found." };
   if (rec.status !== "pending_approval") {
     return { ok: false, reason: `Lesson is already ${rec.status}.` };
+  }
+  const effectiveOwner = (params.ownerId ?? rec.ownerId ?? "").trim();
+  if (rec.ownerId && params.ownerId && rec.ownerId !== params.ownerId.trim()) {
+    return { ok: false, reason: "Pending lesson belongs to a different owner." };
+  }
+  if (effectiveOwner) {
+    const policy = getLearningPolicy({
+      ownerId: effectiveOwner,
+      workspaceScope: rec.workspaceScope,
+      baseDataDir: params.baseDataDir,
+    });
+    if (policy.frozen) {
+      return { ok: false, reason: "Lesson approval is blocked while workspace learning is frozen." };
+    }
+    if (!policy.allowWrite) {
+      return { ok: false, reason: "Lesson approval is blocked because write permission is disabled." };
+    }
+    if (
+      typeof rec.scopeGeneration === "number" &&
+      policy.scopeGeneration !== rec.scopeGeneration
+    ) {
+      return { ok: false, reason: "Pending lesson is stale due to workspace generation change." };
+    }
   }
   const category: EpisodicMemoryCategory =
     rec.category ?? (rec.kind === "user_correction" ? "preference" : "workflow");
