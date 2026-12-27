@@ -255,7 +255,14 @@ export async function handleWriteFile(context: ToolExecutionContext): Promise<To
       );
     }
     collectedToolItems.push(proposal);
-    send("tool_call", { name: "write_file", path: finalPath });
+    send("tool_call", {
+      id: call.id,
+      name: "write_file",
+      path: finalPath,
+      status: writeError ? "error" : "ok",
+      blocked: false,
+      ...(writeError ? { error: writeError } : {}),
+    });
     send("proposal", proposal);
     const writeQualityWarnings = !writeError
       ? scanProposedCodeQuality(finalPath, proposedContent)
