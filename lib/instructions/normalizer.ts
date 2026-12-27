@@ -53,9 +53,28 @@ const INFORMAL_WORD_REPLACEMENTS: Array<{ re: RegExp; to: string }> = [
   { re: /\bskrg\b/gi, to: "sekarang" },
   { re: /\butk\b/gi, to: "untuk" },
   { re: /\byg\b/gi, to: "yang" },
+  { re: /\bsampe\b/gi, to: "sampai" },
   { re: /\btdk\b/gi, to: "tidak" },
   { re: /\bdl\b/gi, to: "dulu" },
+  { re: /\bberkas\b/gi, to: "file" },
 ];
+
+export function isInformalNormalizerEnabled(): boolean {
+  return process.env.BITTER_INFORMAL_NORMALIZER !== "0";
+}
+
+export function isTemporaryOverrideClause(clause: string): boolean {
+  const norm = normalizeInformalDirectiveText(clause).analysisText;
+  return /\b(?:untuk\s+(?:demo|sesi|percakapan|chat|giliran|turn|kali)\s+ini\s+saja|khusus\s+(?:demo|sesi|percakapan|chat|turn)\s+ini|sementara\s+ini\s+saja|for\s+this\s+(?:demo|session|conversation|chat|turn)\s+only|just\s+for\s+(?:this\s+demo|now|this\s+turn))\b/i.test(
+    norm
+  );
+}
+
+export function isAmbiguousDeicticDirective(clause: string): boolean {
+  const norm = normalizeInformalDirectiveText(clause).analysisText;
+  return /\b(?:yang\s+itu|yang\s+tadi|file\s+itu|berkas\s+itu|that\s+one)\b/i.test(norm) &&
+    /\b(?:biarkan|jangan|tidak\s+usah|ubah|edit|hapus|saja)\b/i.test(norm);
+}
 
 /**
  * Normalizes informal Indonesian/English directive wording on a separate analysis
@@ -145,7 +164,7 @@ export function isReadOnlyDirectiveClause(clause: string): boolean {
   const norm = normalizeInformalDirectiveText(clause).analysisText;
   return (
     /\bcukup\s+(?:di)?baca(?:\s+saja)?\b/i.test(norm) ||
-    /\b(?:cek|lihat|periksa|baca|review)\s+(?:doang|saja|only)\b/i.test(norm) ||
+    /\b(?:cek|lihat|periksa|baca|review)\s+(?:[^.,;!?]{1,60}\s+)?(?:doang|saja|only)\b/i.test(norm) ||
     /\bread\s+.{0,80}\s+only\b/i.test(norm) ||
     /\b(?:please\s+)?review\s+only\b/i.test(norm) ||
     /\b(?:jangan|tidak\s+usah|tidak\s+perlu|belum\s+usah)\s+(?:di)?(?:coding|write|tulis|edit|ubah)\s*(?:apa\s+pun|dulu|saja)?\b/i.test(norm) &&

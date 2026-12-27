@@ -166,7 +166,7 @@ export function splitConstraintClauses(raw: string): string[] {
   const clauses: string[] = [];
   for (const part of sentenceParts) {
     const subParts = part
-      .split(/,\s+(?=(?:tapi|tetapi|namun|melainkan|kecuali|but|however|except|fix\s+(?:di|in)|edit\s+(?:di|in)|ubah\s+(?:di|in)|perbaiki\s+(?:di|in)|gunakan\s+|pakai\s+|pake\s+)\b)/i)
+      .split(/(?:,\s+(?=(?:tapi|tetapi|namun|melainkan|kecuali|but|however|except|fix\s+(?:di|in)|edit\s+(?:di|in)|ubah\s+(?:di|in)|perbaiki\s+(?:di|in)|tulis(?:\s+\w+)?\s+(?:di|in)|buat(?:\s+\w+)?\s+(?:di|in)|gunakan\s+|pakai\s+|pake\s+)\b)|\s+(?=(?:dan|and)\s+(?:jangan|dilarang|do\s+not|don't|never)\b))/i)
       .map((s) => s.trim())
       .filter(Boolean);
     clauses.push(...subParts);
