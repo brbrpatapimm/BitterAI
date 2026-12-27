@@ -268,8 +268,14 @@ export function reduceInstructionEvents(
     }
 
     if (ev.kind === "constraint") {
+      // Narrow allow exceptions coexist with their parent folder deny rule (never drop siblings)
+      if (ev.effect === "require" && ev.topic === "exception_allow") {
+        activeConstraints.set(ev.id, ev);
+        continue;
+      }
       // Deduplicate identical active (action, target) constraints while keeping newest
       for (const [id, cur] of Array.from(activeConstraints.entries())) {
+        if (cur.topic === "exception_allow") continue;
         if (sameTarget(cur.target, ev.target) && (cur.action ?? "other") === (ev.action ?? "other")) {
           if (ev.operation === "replace" || cur.safeValue !== ev.safeValue) conflictsCount += 1;
           activeConstraints.delete(id);
@@ -450,7 +456,49 @@ export function buildInstructionEventsFromMessages(
     const safeVal = topic ? extractPreferenceValue(topic, f.text) : f.text.slice(0, 220);
 
     if (f.kind === "constraint") {
-      if (f.superseded) {
+      if (f.effect === "allow") {
+        events.push({
+          id: baseId,
+          ownerKey: scope.ownerKey,
+          workspaceKey: scope.workspaceKey,
+          conversationId: scope.conversationId,
+          branchId: scope.branchId,
+          sourceMessageId: `msg_${f.turnIndex}`,
+          sequence: f.turnIndex,
+          clause,
+          origin,
+          kind: "constraint",
+          operation: "add",
+          action: mapOperationToAction(f.operation),
+          target: mapTarget(f),
+          topic: "exception_allow",
+          lifetime: "conversation",
+          effect: "require",
+          safeValue: f.text.slice(0, 220),
+          confidence: "explicit",
+          version: 1,
+        });
+      } else if (f.needsClarification) {
+        events.push({
+          id: baseId,
+          ownerKey: scope.ownerKey,
+          workspaceKey: scope.workspaceKey,
+          conversationId: scope.conversationId,
+          branchId: scope.branchId,
+          sourceMessageId: `msg_${f.turnIndex}`,
+          sequence: f.turnIndex,
+          clause,
+          origin,
+          kind: "constraint",
+          operation: "clarify",
+          action: mapOperationToAction(f.operation),
+          target: mapTarget(f),
+          lifetime: "conversation",
+          safeValue: f.text.slice(0, 220),
+          confidence: "ambiguous",
+          version: 1,
+        });
+      } else if (f.superseded) {
         events.push({
           id: `${baseId}:add`,
           ownerKey: scope.ownerKey,

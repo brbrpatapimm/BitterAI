@@ -6,6 +6,8 @@ import { resolveSkillToolAlias } from "@/lib/skills/runtime-bridge";
 import { isToolAllowedForTurn } from "./tool-access";
 import { resolveLocalPath } from "@/lib/local-fs";
 import { parseLenientJson } from "@/lib/stream-guard";
+import { evaluateToolCallAgainstInstructions } from "@/lib/instructions/enforcement";
+import type { UnifiedInstructionState } from "@/lib/instructions/state";
 import type { PreparedChatTurn } from "@/lib/chat/prepare-chat-turn";
 
 function resolveToolTraceTarget(args: Record<string, unknown>) {
@@ -89,6 +91,7 @@ interface ExecuteStepToolsInput {
   loadedLazyMcpTools: Map<string, import("openai/resources/chat/completions/completions").ChatCompletionTool>;
   preExecutedMcp: Map<string, { ok: boolean; output: string; error?: string | undefined; }>;
   autoDeepResearch: PreparedChatTurn["autoDeepResearch"];
+  instructionState?: UnifiedInstructionState;
 }
 
 export async function executeStepTools(context: ExecuteStepToolsInput) {
@@ -188,6 +191,32 @@ export async function executeStepTools(context: ExecuteStepToolsInput) {
     const prepareToolCallResult = prepareToolCall();
     if (prepareToolCallResult?.action === "continue") continue;
     const { args, toolStartedAt } = prepareToolCallResult;
+    const policyCheck = evaluateToolCallAgainstInstructions({
+      toolName: call.name,
+      args,
+      cwd: canUseLocalFs ? toolTurn.currentLocalCwd : undefined,
+      state: context.instructionState,
+    });
+    if (!policyCheck.allowed) {
+      toolStep.blockedCallsInStep += 1;
+      traceRecorder.recordGuard(`instruction_blocked:${call.name}`);
+      send("tool_call", {
+        name: call.name,
+        path: policyCheck.target || "blocked by user instruction",
+      });
+      chatMessages.push({
+        role: "tool",
+        tool_call_id: call.id,
+        content: JSON.stringify({
+          ok: false,
+          blocked: true,
+          policy: "instruction_constraint",
+          policyEventId: policyCheck.policyEventId,
+          error: policyCheck.reason,
+        }),
+      });
+      continue;
+    }
     const execution = resolveToolHandler(call.name, mcpBindingMap.has(call.name))({ ...context, args, call, pendingSystemNudges });
     const toolResult = execution instanceof Promise ? await execution : execution;
     if (toolResult === "continue") continue;

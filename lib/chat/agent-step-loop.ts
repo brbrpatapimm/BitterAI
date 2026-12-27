@@ -92,6 +92,7 @@ interface RunAgentStepsInput {
   serialBatchTracker: import("@/lib/efficiency-engine").SerialToolBatchTracker;
   timelineContext?: import("@/lib/workflow/timeline-producer").TimelineProducerContext;
   usageContext?: import("@/lib/metrics/usage-producer").UsageProducerContext;
+  instructionState?: import("@/lib/instructions/state").UnifiedInstructionState;
 }
 
 export async function runAgentSteps(context: RunAgentStepsInput) {

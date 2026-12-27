@@ -1,4 +1,5 @@
 import { redactSecrets } from "@/lib/secret-mask";
+import { normalizeInformalDirectiveText } from "@/lib/instructions/normalizer";
 
 export type ConstraintOperation = "edit" | "delete" | "push" | "deploy" | "general";
 
@@ -135,10 +136,11 @@ export function extractScopedTargets(text: string): ParsedConstraintTarget[] {
 }
 
 export function detectConstraintOperation(clause: string): ConstraintOperation {
-  if (/\b(?:push|force[- ]?push|publish|release|rilis)\b/i.test(clause)) return "push";
-  if (/\b(?:deploy|deploy\s+prod)\b/i.test(clause)) return "deploy";
-  if (/\b(?:delete|hapus|remove|unlink)\b/i.test(clause)) return "delete";
-  if (/\b(?:edit|ubah|sentuh|touch|modify|tulis|write|overwrite|timpa)\b/i.test(clause)) return "edit";
+  const norm = normalizeInformalDirectiveText(clause).analysisText;
+  if (/\b(?:push|force[- ]?push|publish|release|rilis)\b/i.test(norm)) return "push";
+  if (/\b(?:deploy|deploy\s+prod)\b/i.test(norm)) return "deploy";
+  if (/\b(?:delete|hapus|remove|unlink)\b/i.test(norm)) return "delete";
+  if (/\b(?:edit|ubah|sentuh|touch|modify|tulis|write|overwrite|timpa)\b/i.test(norm)) return "edit";
   return "general";
 }
 
@@ -164,7 +166,7 @@ export function splitConstraintClauses(raw: string): string[] {
   const clauses: string[] = [];
   for (const part of sentenceParts) {
     const subParts = part
-      .split(/,\s+(?=(?:tapi|tetapi|namun|melainkan|kecuali|but|however|except)\b)/i)
+      .split(/,\s+(?=(?:tapi|tetapi|namun|melainkan|kecuali|but|however|except|fix\s+(?:di|in)|edit\s+(?:di|in)|ubah\s+(?:di|in)|perbaiki\s+(?:di|in)|gunakan\s+|pakai\s+|pake\s+)\b)/i)
       .map((s) => s.trim())
       .filter(Boolean);
     clauses.push(...subParts);
