@@ -27,7 +27,7 @@ export async function prepareChatTurn(auth: AuthContext, data: ChatRequestPayloa
   if (model instanceof Response) return model;
 
   const setup = { ...common, ...context, ...model };
-  const contextBlocks = loadTurnContextBlocks(setup);
+  const contextBlocks = loadTurnContextBlocks({ ...setup, ownerId: auth.userId });
   const catalog = prepareTurnCatalog(setup);
   const blocks = await buildTurnPromptBlocks({ ...setup, ...contextBlocks, ...catalog });
   const { systemPrompt } = buildSystemPrompt({

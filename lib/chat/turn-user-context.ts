@@ -30,6 +30,7 @@ interface PrepareUserContextInput {
   tieredProjectDocs: { docs: import("@/lib/project-docs-index").IndexedProjectDoc[]; staticPrefixBlock: string; lazyDynamicBlock: string; loadedLazyKinds: import("@/lib/project-docs-index").ProjectDocKind[]; savedCharsEstimate: number; };
   relevantHabits: { promptBlock: string; activeCount: number; candidateCount: number; };
   dynamicSessionStateBlock: string;
+  sessionMemoryBlock?: string;
   fromQueue: boolean;
 }
 
@@ -45,6 +46,7 @@ export function prepareUserContext({
     tieredProjectDocs,
     relevantHabits,
     dynamicSessionStateBlock,
+    sessionMemoryBlock,
     fromQueue,
    }: PrepareUserContextInput) {
   let isManualCompactTurn = false;
@@ -229,6 +231,16 @@ export function prepareUserContext({
       chatMessages.splice(insertAt, 0, {
         role: "system",
         content: dynamicContextParts.join("\n\n"),
+      });
+    }
+
+    if (typeof sessionMemoryBlock === "string" && sessionMemoryBlock.trim()) {
+      // Inject session memory strictly as untrusted supporting user-channel data,
+      // never inside the system instruction block.
+      const insertAt = Math.max(0, chatMessages.length - 1);
+      chatMessages.splice(insertAt, 0, {
+        role: "user",
+        content: sessionMemoryBlock.trim(),
       });
     }
 

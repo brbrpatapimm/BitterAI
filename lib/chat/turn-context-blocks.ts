@@ -5,7 +5,10 @@ import { canonicalWorkspaceEpisodicScope, resolveMemoryWorkspaceKey } from "@/li
 import { buildAutoMemoryPromptBlock, buildEffortAndStylePromptBlock, loadProjectInstructions } from "@/lib/agent-context";
 import { buildRelevantHabitsPromptBlock } from "@/lib/habits-engine";
 import { buildTieredProjectDocsContext } from "@/lib/project-docs-index";
-import { buildDynamicSessionDocsBlock } from "@/lib/session-docs";
+import { buildDynamicSessionDocsBlock, MAX_DYNAMIC_DOCS_CONTEXT_CHARS } from "@/lib/session-docs";
+import { projectSessionMemoryForTurn } from "@/lib/session-memory/projector";
+import { NO_WORKSPACE_NAMESPACE } from "@/lib/session-memory/scope";
+import { isSessionMemoryEnabled } from "@/lib/session-memory/types";
 import {
   buildUnifiedInstructionStateFromMessages,
   isUnifiedInstructionStateEnabled,
@@ -23,6 +26,7 @@ interface LoadTurnContextBlocksInput {
   agentPrefs: import("@/lib/agent-context").AgentPreferences;
   conversationId: string | undefined;
   workspaceId: string | undefined;
+  ownerId?: string | undefined;
   effectiveEffort: import("@/lib/types").EffortLevel;
   isPlanMode: boolean;
   planTrigger: "auto" | "manual" | null;
@@ -39,6 +43,7 @@ export function loadTurnContextBlocks({
   agentPrefs,
   conversationId,
   workspaceId,
+  ownerId,
   effectiveEffort,
   isPlanMode,
   planTrigger,
@@ -115,6 +120,21 @@ export function loadTurnContextBlocks({
   };
   const autoMemoryBlock = resolvedBlocks.autoMemoryBlock;
   const dynamicSessionStateBlock = resolvedBlocks.sessionDocsBlock;
+  const sessionMemoryProjection =
+    isSessionMemoryEnabled() && ownerId && conversationId
+      ? projectSessionMemoryForTurn({
+          scope: {
+            ownerId,
+            workspaceId: workspaceId || NO_WORKSPACE_NAMESPACE,
+            conversationId,
+            lineageId: "root",
+          },
+          turnId: `turn-${Date.now()}`,
+          instructionState,
+          existingDynamicDocsBlock: dynamicSessionStateBlock,
+          maxDynamicBudgetChars: MAX_DYNAMIC_DOCS_CONTEXT_CHARS,
+        })
+      : { block: "", meta: null };
   const instructionStateBlock = instructionState
     ? projectMandatoryPromptBlock(instructionState)
     : "";
@@ -140,6 +160,8 @@ export function loadTurnContextBlocks({
     planModeBlock,
     relevantHabits,
     dynamicSessionStateBlock,
+    sessionMemoryBlock: sessionMemoryProjection.block,
+    sessionMemoryProjectionMeta: sessionMemoryProjection.meta,
     liveCatalogById,
     instructionState,
     instructionStateBlock,
