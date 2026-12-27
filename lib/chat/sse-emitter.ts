@@ -19,6 +19,7 @@ export type ChatStreamEvent =
   | "proposal"
   | "replace_text"
   | "research_sources"
+  | "session_memory_updated"
   | "skills_used"
   | "status"
   | "subagent_update"
