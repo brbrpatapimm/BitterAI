@@ -1,6 +1,7 @@
 import type OpenAI from "openai";
 import { type ChatCompressionMessage } from "@/lib/bitter-guards";
 import { computeContextBudgetStats, semanticCompactConversationHistory } from "@/lib/context-compactor";
+import { applyIncomingSessionEvent, readSessionRecoverySnapshot } from "@/lib/chat/session-recovery";
 import type { PreparedChatTurn } from "@/lib/chat/prepare-chat-turn";
 
 interface CompactOnRequestInput {
@@ -13,7 +14,13 @@ interface CompactOnRequestInput {
   send: import("@/lib/chat/sse-emitter").ChatSseEmitter;
   manualCompactRestPrompt: PreparedChatTurn["manualCompactRestPrompt"];
   toolTurn: import("@/lib/chat/tools/context").ToolTurnState;
+  activeConversationId?: string;
+  historyRows?: PreparedChatTurn["historyRows"];
+  recoveryDataDir?: string;
+  isAcpModelWithoutSummarizer?: boolean;
 }
+
+const COMPACT_KEEP_TAIL_ROWS = 4;
 
 export async function compactOnRequest({
   isManualCompactTurn,
@@ -25,6 +32,10 @@ export async function compactOnRequest({
   send,
   manualCompactRestPrompt,
   toolTurn,
+  activeConversationId,
+  historyRows,
+  recoveryDataDir,
+  isAcpModelWithoutSummarizer,
 }: CompactOnRequestInput) {
   if (isManualCompactTurn) {
     const budget = computeStepBudgetChars();
@@ -37,6 +48,11 @@ export async function compactOnRequest({
         llmSummarize: fastSemanticSummarizer,
       }
     );
+    const fallbackReason =
+      !compactRes.usedLlm && isAcpModelWithoutSummarizer
+        ? "deterministic_for_acp_model"
+        : compactRes.telemetry?.fallbackReason ?? null;
+
     if (compactRes.compacted) {
       turnProgress.forceFreshAcpSessionNextStep = true;
       chatMessages.splice(
@@ -47,6 +63,42 @@ export async function compactOnRequest({
       traceRecorder.recordGuard(
         `context_compact:manual_${compactRes.usedLlm ? "llm" : "deterministic"}`
       );
+      if (activeConversationId && compactRes.summaryBlock?.trim()) {
+        try {
+          const { snapshot } = readSessionRecoverySnapshot(activeConversationId, recoveryDataDir);
+          const chronoWithIds = [...(historyRows ?? [])]
+            .reverse()
+            .filter(
+              (r): r is { id: string; role: string; content: string; tool_calls: unknown } =>
+                "id" in r &&
+                typeof r.id === "string" &&
+                Boolean(r.id.trim()) &&
+                (r.role === "user" || r.role === "assistant") &&
+                !(r.role === "user" && /^\/compact\b/i.test((r.content || "").trim()))
+            );
+          const cutoff = Math.max(0, chronoWithIds.length - COMPACT_KEEP_TAIL_ROWS);
+          const compactedMessageIds = chronoWithIds.slice(0, cutoff).map((r) => r.id);
+          const tailMessageIds = chronoWithIds.slice(cutoff).map((r) => r.id);
+          const nextSeq = snapshot.lastCommittedEventSeq + 1;
+          applyIncomingSessionEvent({
+            conversationId: activeConversationId,
+            baseDataDir: recoveryDataDir,
+            event: {
+              id: `compact_${activeConversationId}_${nextSeq}_${Date.now()}`,
+              seq: nextSeq,
+              kind: "compaction_committed",
+              summaryBlock: compactRes.summaryBlock.trim(),
+              compactedMessageIds,
+              tailMessageIds,
+              coveredCount: compactedMessageIds.length,
+              usedLlm: compactRes.usedLlm,
+              fallbackReason,
+            },
+          });
+        } catch {
+          // Non-fatal compaction persistence error; keep in-turn compaction active
+        }
+      }
     }
     send("context_compacted", {
       tier: "semantic",
@@ -56,7 +108,10 @@ export async function compactOnRequest({
       afterChars: compactRes.afterChars,
       savedPct: compactRes.savedPct,
       deadEndsCount: compactRes.deadEndsCount,
-      telemetry: compactRes.telemetry,
+      telemetry: {
+        ...compactRes.telemetry,
+        fallbackReason,
+      },
     });
     send(
       "context_stats",

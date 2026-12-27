@@ -73,6 +73,11 @@ export interface CompactionBoundaryRef {
   eventSeq: number;
   summaryHash: string;
   summaryBlock?: string;
+  compactedMessageIds?: string[];
+  tailMessageIds?: string[];
+  coveredCount?: number;
+  usedLlm?: boolean;
+  fallbackReason?: string | null;
   updatedAt: string;
   rebuiltFromEvents?: boolean;
 }
@@ -119,6 +124,11 @@ export interface IncomingSessionEvent {
   checkpointId?: string;
   files?: string[];
   summaryBlock?: string;
+  compactedMessageIds?: string[];
+  tailMessageIds?: string[];
+  coveredCount?: number;
+  usedLlm?: boolean;
+  fallbackReason?: string | null;
   note?: string;
 }
 
@@ -429,10 +439,19 @@ export function applyIncomingSessionEvent(params: {
         existing.updatedAt = now;
       }
       const block = event.summaryBlock ?? "";
+      const prevIds = snapshot.compactionBoundary?.compactedMessageIds ?? [];
+      const nextIds = Array.isArray(event.compactedMessageIds)
+        ? Array.from(new Set([...prevIds, ...event.compactedMessageIds]))
+        : prevIds;
       snapshot.compactionBoundary = {
         eventSeq: event.seq,
         summaryHash: hashText(block),
         summaryBlock: block,
+        ...(nextIds.length > 0 ? { compactedMessageIds: nextIds } : {}),
+        ...(Array.isArray(event.tailMessageIds) ? { tailMessageIds: event.tailMessageIds } : {}),
+        ...(typeof event.coveredCount === "number" ? { coveredCount: event.coveredCount } : {}),
+        ...(typeof event.usedLlm === "boolean" ? { usedLlm: event.usedLlm } : {}),
+        ...(event.fallbackReason !== undefined ? { fallbackReason: event.fallbackReason } : {}),
         updatedAt: now,
       };
       break;
@@ -461,6 +480,21 @@ export function applyIncomingSessionEvent(params: {
   recordProcessedEvent(snapshot, event);
   saveSessionRecoverySnapshot(snapshot, params.baseDataDir);
   return { accepted: true, reason: "ok", snapshot };
+}
+
+export function isCompactionSummaryValid(boundary: CompactionBoundaryRef | null): boolean {
+  return Boolean(boundary && !isSummaryCorrupted(boundary));
+}
+
+export function clearSessionCompactionBoundary(
+  conversationId: string,
+  baseDataDir?: string
+): void {
+  const { snapshot } = readSessionRecoverySnapshot(conversationId, baseDataDir);
+  if (!snapshot.compactionBoundary) return;
+  snapshot.compactionBoundary = null;
+  snapshot.updatedAt = new Date().toISOString();
+  saveSessionRecoverySnapshot(snapshot, baseDataDir);
 }
 
 function isSummaryCorrupted(boundary: CompactionBoundaryRef | null): boolean {
