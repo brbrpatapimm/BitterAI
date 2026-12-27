@@ -10,10 +10,12 @@ import { readProjectDocSection } from "@/lib/project-docs-index";
 import { readSessionStateDoc } from "@/lib/session-state-doc";
 import {
   deleteCustomSessionDoc,
+  isLegacyCustomMemoryFileName,
   listCustomSessionDocs,
   readCustomSessionDoc,
   writeCustomSessionDoc,
 } from "@/lib/session-docs";
+import { isSessionMemoryEnabled, SESSION_MEMORY_DOC_ID } from "@/lib/session-memory/types";
 
 import type { ToolExecutionContext, ToolExecutionResult } from "./context";
 
@@ -211,11 +213,27 @@ export function handleManageSessionDoc(context: ToolExecutionContext): ToolExecu
   } else if (action === "read") {
     payload = readCustomSessionDoc(activeConversationId, rawName ?? "");
   } else if (action === "write") {
-    payload = writeCustomSessionDoc(activeConversationId, rawName ?? "", content);
-    if (payload.ok) toolTurn.hadSessionDocWrite = true;
+    if (
+      isSessionMemoryEnabled() &&
+      rawName &&
+      (rawName === SESSION_MEMORY_DOC_ID || isLegacyCustomMemoryFileName(rawName))
+    ) {
+      payload = { ok: false, error: "session:memory cannot be modified via manage_session_doc." };
+    } else {
+      payload = writeCustomSessionDoc(activeConversationId, rawName ?? "", content);
+      if (payload.ok) toolTurn.hadSessionDocWrite = true;
+    }
   } else if (action === "delete") {
-    payload = deleteCustomSessionDoc(activeConversationId, rawName ?? "");
-    if (payload.ok) toolTurn.hadSessionDocWrite = true;
+    if (
+      isSessionMemoryEnabled() &&
+      rawName &&
+      (rawName === SESSION_MEMORY_DOC_ID || isLegacyCustomMemoryFileName(rawName))
+    ) {
+      payload = { ok: false, error: "session:memory cannot be deleted via manage_session_doc." };
+    } else {
+      payload = deleteCustomSessionDoc(activeConversationId, rawName ?? "");
+      if (payload.ok) toolTurn.hadSessionDocWrite = true;
+    }
   } else {
     payload = { ok: false, error: `Unsupported action: ${action}` };
   }

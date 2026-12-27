@@ -19,6 +19,14 @@ import {
   type ManagedDocItem,
   type SessionDocKind,
 } from "@/lib/session-docs-types";
+import { readSessionMemory, type StoreScopeInput } from "@/lib/session-memory/store";
+import {
+  formatSessionMemoryMarkdown,
+  isSessionMemoryEnabled,
+  SESSION_MEMORY_DOC_ID,
+  SESSION_MEMORY_DOC_NAME,
+  type SessionMemorySnapshot,
+} from "@/lib/session-memory/types";
 
 export const MAX_MANAGED_DOC_CHARS = 60_000;
 export const MAX_DYNAMIC_DOCS_CONTEXT_CHARS = 1_800;
@@ -81,11 +89,18 @@ export function getManagedSessionDocPath(
   kind: SessionDocKind,
   baseDataDir?: string
 ): string {
-  if (kind === "session") {
-    return getSessionDocPath(conversationId, baseDataDir);
+  switch (kind) {
+    case "session":
+      return getSessionDocPath(conversationId, baseDataDir);
+    case "task":
+      return path.join(getSessionDocsDir(conversationId, baseDataDir), "task.md");
+    case "plan":
+      return path.join(getSessionDocsDir(conversationId, baseDataDir), "plan.md");
+    default: {
+      const exhaustive: never = kind;
+      throw new Error(`Unsupported session doc kind: ${String(exhaustive)}`);
+    }
   }
-  const fileName = kind === "task" ? "task.md" : "plan.md";
-  return path.join(getSessionDocsDir(conversationId, baseDataDir), fileName);
 }
 
 export function readSessionDoc(
@@ -101,6 +116,12 @@ export function readSessionDoc(
   return readFileSafe(filePath).content.trim();
 }
 
+export function isLegacyCustomMemoryFileName(raw: string): boolean {
+  const cleaned = String(raw ?? "").trim();
+  if (!cleaned || /[\\/:\0]/.test(cleaned) || cleaned.includes("..")) return false;
+  return /^memory\.md$/i.test(cleaned);
+}
+
 export function sanitizeCustomSessionDocFileName(raw: string): string | null {
   const cleaned = String(raw ?? "").trim();
   if (!cleaned || /[\\/:\0]/.test(cleaned) || cleaned.includes("..")) return null;
@@ -111,7 +132,32 @@ export function sanitizeCustomSessionDocFileName(raw: string): string | null {
     .replace(/^[-._]+|[-._]+$/g, "")
     .slice(0, 52);
   if (!stem || RESERVED_SESSION_DOC_STEMS.has(stem)) return null;
+  if (stem === "memory" && isSessionMemoryEnabled()) return null;
   return `${stem}.md`;
+}
+
+function findLegacyMemoryFileOnDisk(
+  conversationId: string,
+  baseDataDir?: string
+): { fileName: string; filePath: string } | null {
+  if (!conversationId) return null;
+  const dir = path.join(baseDataDir ?? getBitterDataDir(), "sessions", sanitizeConvId(conversationId));
+  if (!fs.existsSync(dir)) return null;
+  try {
+    const entries = fs.readdirSync(dir, { withFileTypes: true });
+    for (const entry of entries) {
+      if (entry.isFile() && isLegacyCustomMemoryFileName(entry.name)) {
+        const filePath = path.resolve(dir, entry.name);
+        const rel = path.relative(dir, filePath);
+        if (!rel.startsWith("..") && !path.isAbsolute(rel)) {
+          return { fileName: entry.name, filePath };
+        }
+      }
+    }
+  } catch {
+    return null;
+  }
+  return null;
 }
 
 function summarizeCustomDocSubtitle(content: string): string {
@@ -153,6 +199,29 @@ export function listCustomSessionDocs(
     if (!entry.isFile() || !/\.md$/i.test(entry.name)) continue;
     const lower = entry.name.toLowerCase();
     if (lower === "task.md" || lower === "plan.md" || lower === "session.md") continue;
+    const isLegacyMemory = isSessionMemoryEnabled() && isLegacyCustomMemoryFileName(entry.name);
+    if (isLegacyMemory) {
+      const fullPath = path.join(dir, entry.name);
+      const file = readFileSafe(fullPath);
+      if (!file.exists) continue;
+      const mtimeMs = file.updatedAt ? Date.parse(file.updatedAt) || 0 : 0;
+      items.push({
+        mtimeMs,
+        item: {
+          id: `${CUSTOM_SESSION_DOC_PREFIX}memory.md`,
+          name: `${entry.name} · Legacy custom`,
+          scope: "session",
+          badge: "Legacy custom",
+          subtitle: "Legacy custom file · read/export/rename only (not auto-imported)",
+          content: file.content,
+          exists: true,
+          editable: false,
+          legacyCustom: true,
+          updatedAt: file.updatedAt,
+        },
+      });
+      continue;
+    }
     const safeName = sanitizeCustomSessionDocFileName(entry.name);
     if (!safeName) continue;
     const fullPath = path.join(dir, entry.name);
@@ -186,13 +255,43 @@ export function readCustomSessionDoc(
   conversationId: string,
   rawName: string,
   baseDataDir?: string
-): { ok: boolean; fileName?: string; content: string; error?: string } {
+): { ok: boolean; fileName?: string; content: string; legacyCustom?: boolean; error?: string } {
   if (!conversationId) return { ok: false, content: "", error: "Missing conversationId." };
+  if (isSessionMemoryEnabled() && isLegacyCustomMemoryFileName(rawName)) {
+    const legacy = findLegacyMemoryFileOnDisk(conversationId, baseDataDir);
+    if (!legacy) return { ok: false, content: "", error: "memory.md not found." };
+    const file = readFileSafe(legacy.filePath);
+    if (!file.exists) return { ok: false, content: "", error: "memory.md not found." };
+    return { ok: true, fileName: legacy.fileName, content: file.content.trim(), legacyCustom: true };
+  }
   const resolved = resolveCustomSessionDocPath(conversationId, rawName, baseDataDir);
   if (!resolved) return { ok: false, content: "", error: "Invalid custom session doc name." };
   const file = readFileSafe(resolved.filePath);
   if (!file.exists) return { ok: false, fileName: resolved.fileName, content: "", error: `${resolved.fileName} not found.` };
   return { ok: true, fileName: resolved.fileName, content: file.content.trim() };
+}
+
+export function renameLegacyCustomMemoryDoc(
+  conversationId: string,
+  newName: string,
+  baseDataDir?: string
+): { ok: boolean; docId?: string; fileName?: string; error?: string } {
+  if (!conversationId) return { ok: false, error: "Missing conversationId." };
+  const legacy = findLegacyMemoryFileOnDisk(conversationId, baseDataDir);
+  if (!legacy) return { ok: false, error: "Legacy custom memory.md not found." };
+  const target = resolveCustomSessionDocPath(conversationId, newName, baseDataDir);
+  if (!target) {
+    return { ok: false, error: "Choose a non-reserved filename such as legacy-memory.md." };
+  }
+  if (fs.existsSync(target.filePath)) {
+    return { ok: false, error: `${target.fileName} already exists.` };
+  }
+  fs.renameSync(legacy.filePath, target.filePath);
+  return {
+    ok: true,
+    docId: `${CUSTOM_SESSION_DOC_PREFIX}${target.fileName}`,
+    fileName: target.fileName,
+  };
 }
 
 export function writeCustomSessionDoc(
@@ -520,8 +619,11 @@ export function listManagedDocs(options: {
   conversationId?: string;
   cwd?: string;
   baseDataDir?: string;
+  sessionMemoryScope?: StoreScopeInput;
 }): DocsSnapshot {
-  const { conversationId, cwd, baseDataDir } = options;
+  const { conversationId, cwd, baseDataDir, sessionMemoryScope } = options;
+  const memoryEnabled = isSessionMemoryEnabled();
+  let sessionMemorySnap: SessionMemorySnapshot | null = null;
 
   // 1. Per-session docs (always available when conversationId is active)
   const sessionDocs: ManagedDocItem[] = [];
@@ -530,6 +632,63 @@ export function listManagedDocs(options: {
     const planFile = readFileSafe(getManagedSessionDocPath(conversationId, "plan", baseDataDir));
     const summaryFile = readFileSafe(getManagedSessionDocPath(conversationId, "session", baseDataDir));
     const progress = computeTaskProgress(taskFile.content);
+
+    let sessionMemoryItem: ManagedDocItem | null = null;
+    if (memoryEnabled && sessionMemoryScope) {
+      const memRead = readSessionMemory({ ...sessionMemoryScope, conversationId }, baseDataDir);
+      if (memRead.ok && memRead.snapshot) {
+        sessionMemorySnap = memRead.snapshot;
+        sessionMemoryItem = {
+          id: SESSION_MEMORY_DOC_ID,
+          name: SESSION_MEMORY_DOC_NAME,
+          scope: "session",
+          badge:
+            memRead.snapshot.mode === "off"
+              ? "Off"
+              : `This chat · ${memRead.snapshot.activeCount}`,
+          subtitle: "This chat only",
+          content: formatSessionMemoryMarkdown(memRead.snapshot),
+          exists: memRead.snapshot.exists,
+          editable: true,
+          updatedAt: memRead.snapshot.lastUpdatedAt,
+          sessionMemoryMeta: {
+            revision: memRead.snapshot.revision,
+            generation: memRead.snapshot.generation,
+            mode: memRead.snapshot.mode,
+            activeCount: memRead.snapshot.activeCount,
+            totalActiveCodePoints: memRead.snapshot.totalActiveCodePoints,
+            available: true,
+            lastTurnId: memRead.snapshot.lastTurnId,
+            lastUpdatedAt: memRead.snapshot.lastUpdatedAt,
+            lastProjection: memRead.snapshot.lastProjection,
+          },
+        };
+      } else {
+        sessionMemoryItem = {
+          id: SESSION_MEMORY_DOC_ID,
+          name: SESSION_MEMORY_DOC_NAME,
+          scope: "session",
+          badge: "Unavailable",
+          subtitle: "This chat only · unavailable",
+          content: "",
+          exists: false,
+          editable: false,
+          updatedAt: null,
+          sessionMemoryMeta: {
+            revision: 0,
+            generation: 1,
+            mode: "off",
+            activeCount: 0,
+            totalActiveCodePoints: 0,
+            available: false,
+            unavailableReason: memRead.error || "Session memory store unavailable.",
+            lastTurnId: null,
+            lastUpdatedAt: null,
+            lastProjection: null,
+          },
+        };
+      }
+    }
 
     sessionDocs.push(
       {
@@ -571,6 +730,7 @@ export function listManagedDocs(options: {
         editable: true,
         updatedAt: summaryFile.updatedAt,
       },
+      ...(sessionMemoryItem ? [sessionMemoryItem] : []),
       ...listCustomSessionDocs(conversationId, baseDataDir)
     );
   }
@@ -635,6 +795,7 @@ export function listManagedDocs(options: {
     projectDocs,
     globalDocs,
     canCreateBitterMd: hasValidCwd && !hasBitterMd,
+    ...(memoryEnabled ? { sessionMemoryEnabled: true, sessionMemory: sessionMemorySnap } : {}),
   };
 }
 
@@ -648,6 +809,14 @@ export function saveManagedDoc(options: {
   const { docId, content, conversationId, cwd, baseDataDir } = options;
   const bounded = String(content ?? "").slice(0, MAX_MANAGED_DOC_CHARS);
 
+  if (docId === SESSION_MEMORY_DOC_ID) {
+    return {
+      ok: false,
+      content: "",
+      error: "Use session_memory_edit to modify session:memory.",
+    };
+  }
+
   if (docId === "session:task" || docId === "session:plan" || docId === "session:summary") {
     if (!conversationId) return { ok: false, content: "", error: "Missing conversationId." };
     const kind: SessionDocKind =
@@ -659,6 +828,13 @@ export function saveManagedDoc(options: {
   if (docId.startsWith(CUSTOM_SESSION_DOC_PREFIX)) {
     if (!conversationId) return { ok: false, content: "", error: "Missing conversationId." };
     const rawName = docId.slice(CUSTOM_SESSION_DOC_PREFIX.length);
+    if (isSessionMemoryEnabled() && isLegacyCustomMemoryFileName(rawName)) {
+      return {
+        ok: false,
+        content: "",
+        error: "Legacy custom memory.md is read-only. Export or rename it explicitly.",
+      };
+    }
     const saved = writeCustomSessionDoc(conversationId, rawName, bounded, baseDataDir);
     return { ok: saved.ok, content: saved.content, error: saved.error };
   }
@@ -746,7 +922,7 @@ export function buildDynamicSessionDocsBlock(
     parts.push(`<session_plan>\n${planDoc.slice(0, 600)}\n</session_plan>`);
   }
 
-  const customDocs = listCustomSessionDocs(conversationId, baseDataDir);
+  const customDocs = listCustomSessionDocs(conversationId, baseDataDir).filter((d) => !d.legacyCustom);
   if (customDocs.length > 0) {
     const indexLines = customDocs
       .slice(0, 8)
