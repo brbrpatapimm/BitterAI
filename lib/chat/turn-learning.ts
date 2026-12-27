@@ -12,6 +12,9 @@ import {
   evaluateVerifiedFixEligibility,
 } from "@/lib/learning/evidence";
 import { runPostTurnStructuredLessonExtraction } from "@/lib/learning/small-model-runner";
+import { captureSessionMemoryFromTurn } from "@/lib/session-memory/capture";
+import { NO_WORKSPACE_NAMESPACE } from "@/lib/session-memory/scope";
+import { isSessionMemoryEnabled } from "@/lib/session-memory/types";
 import { mapOutcomeToLegacyTrace } from "@/lib/chat/turn-outcome/decision";
 import type { TurnCompletionOutcome } from "@/lib/prompt-queue";
 import type { PreparedChatTurn } from "@/lib/chat/prepare-chat-turn";
@@ -68,6 +71,58 @@ export function learnFromChatTurn({
       ...(turnOutcome && !turnOutcome.normal ? { errorSummary: turnOutcome.summary } : {}),
     });
     persistTurnTrace(finalTrace);
+    const ownerIdForSessionMem = auth?.userId?.trim() || "";
+    if (
+      isSessionMemoryEnabled() &&
+      ownerIdForSessionMem &&
+      finalTrace.conversationId
+    ) {
+      const smPolicy = getLearningPolicy({
+        ownerId: ownerIdForSessionMem,
+        workspaceScope: finalTrace.workspaceScope || "global",
+      });
+      captureSessionMemoryFromTurn({
+        scope: {
+          ownerId: ownerIdForSessionMem,
+          workspaceId:
+            finalTrace.workspaceScope && finalTrace.workspaceScope !== "global"
+              ? finalTrace.workspaceScope
+              : NO_WORKSPACE_NAMESPACE,
+          conversationId: finalTrace.conversationId,
+          lineageId: "root",
+        },
+        rawUserMessage: message,
+        turnId: finalTrace.turnId,
+        autoMemoryEnabled:
+          agentPrefs.autoMemoryEnabled &&
+          smPolicy.autoMemoryEnabled &&
+          smPolicy.allowWrite &&
+          !smPolicy.frozen,
+        frozen: smPolicy.frozen,
+        allowWrite: smPolicy.allowWrite,
+        aborted: Boolean(signal?.aborted) || legacyOutcome === "aborted",
+        outcomeStatus:
+          legacyOutcome === "aborted"
+            ? "aborted"
+            : legacyOutcome === "error"
+              ? "error"
+              : legacyOutcome === "partial"
+                ? "partial"
+                : "success",
+        verificationEvidence: toolTurn.verificationEvidence ?? null,
+        knownSecrets,
+        isStillAuthorized: () => {
+          if (signal?.aborted) return false;
+          const freshPrefs = readAgentPreferences();
+          if (!freshPrefs.autoMemoryEnabled) return false;
+          const freshPolicy = getLearningPolicy({
+            ownerId: ownerIdForSessionMem,
+            workspaceScope: finalTrace.workspaceScope || "global",
+          });
+          return freshPolicy.autoMemoryEnabled && freshPolicy.allowWrite && !freshPolicy.frozen;
+        },
+      });
+    }
     if (agentPrefs.autoMemoryEnabled && legacyOutcome !== "aborted" && !signal?.aborted && message.trim()) {
       const prevSkillsUsed = (historyRows ?? [])
         .slice(1)
