@@ -240,16 +240,29 @@ export function upsertEpisodicMemory(
     ).run(scope, topicHash, contentHash);
   }
 
-  // Only match unexpired active rows so expired revisions are never revived by matching text
-  const existingRows = db
-    .prepare(
-      `SELECT * FROM episodic_memories
-       WHERE scope = ? AND category = ? AND topic_key = ? AND status = 'active'
-         AND (expires_at IS NULL OR expires_at > ?)
-       ORDER BY last_used_at DESC LIMIT 5`
-    )
-    .all(scope, category, topicKey, now)
-    .map(mapEpisodicRow);
+  // Only match unexpired active rows so expired revisions are never revived by matching text.
+  // For superseding categories (preference/decision/pitfall/repo-rule), match across all
+  // superseding categories on the same canonical topic_key so changing category cannot leave two active values.
+  const crossCategorySupersede = SUPERSEDE_CATEGORIES.has(category) || topicKey.startsWith("repo-rule-");
+  const existingRows = (crossCategorySupersede
+    ? db
+        .prepare(
+          `SELECT * FROM episodic_memories
+           WHERE scope = ? AND topic_key = ? AND status = 'active'
+             AND (expires_at IS NULL OR expires_at > ?)
+             AND (category IN ('preference','decision','fact','pitfall') OR topic_key LIKE 'repo-rule-%')
+           ORDER BY last_used_at DESC LIMIT 5`
+        )
+        .all(scope, topicKey, now)
+    : db
+        .prepare(
+          `SELECT * FROM episodic_memories
+           WHERE scope = ? AND category = ? AND topic_key = ? AND status = 'active'
+             AND (expires_at IS NULL OR expires_at > ?)
+           ORDER BY last_used_at DESC LIMIT 5`
+        )
+        .all(scope, category, topicKey, now)
+  ).map(mapEpisodicRow);
 
   const normContent = content.toLowerCase().replace(/\s+/g, " ");
   const exact = existingRows.find(
@@ -687,41 +700,56 @@ export function correctEpisodicMemory(params: {
   const nextFileHash =
     params.fileHash !== undefined ? (params.fileHash || "").trim() || null : existing.fileHash;
 
-  db.prepare(`UPDATE episodic_memories SET status = 'superseded', last_used_at = ? WHERE id = ?`).run(now, existing.id);
-  const nextTitle = (params.newTitle || existing.title).trim().slice(0, 140);
-  const res = db
-    .prepare(
-      `INSERT INTO episodic_memories
-        (scope, category, memory_kind, source_kind, topic_key, title, content, confidence, hit_count, status, supersedes_id, source_turn_id, created_at, last_used_at, confirmed_at, expires_at, file_path, file_hash)
-       VALUES (?, ?, ?, 'user_confirmed', ?, ?, ?, ?, 1, 'active', ?, ?, ?, ?, ?, ?, ?, ?)`
-    )
-    .run(
-      existing.scope,
-      existing.category,
-      nextKind,
-      existing.topicKey,
-      nextTitle,
+  db.exec("BEGIN IMMEDIATE;");
+  try {
+    db.prepare(`UPDATE episodic_memories SET status = 'superseded', last_used_at = ? WHERE id = ?`).run(now, existing.id);
+    const nextTitle = (params.newTitle || existing.title).trim().slice(0, 140);
+    const res = db
+      .prepare(
+        `INSERT INTO episodic_memories
+          (scope, category, memory_kind, source_kind, topic_key, title, content, confidence, hit_count, status, supersedes_id, source_turn_id, created_at, last_used_at, confirmed_at, expires_at, file_path, file_hash)
+         VALUES (?, ?, ?, 'user_confirmed', ?, ?, ?, ?, 1, 'active', ?, ?, ?, ?, ?, ?, ?, ?)`
+      )
+      .run(
+        existing.scope,
+        existing.category,
+        nextKind,
+        existing.topicKey,
+        nextTitle,
+        content,
+        Math.max(existing.confidence, 0.9),
+        existing.id,
+        existing.sourceTurnId,
+        now,
+        now,
+        now,
+        nextExpiresAt,
+        nextFilePath,
+        nextFileHash
+      );
+    const newId = Number(res.lastInsertRowid);
+    db.exec("COMMIT;");
+    const versionHash = computeMemoryVersionHash({
+      id: newId,
+      scope: existing.scope,
+      title: nextTitle,
       content,
-      Math.max(existing.confidence, 0.9),
-      existing.id,
-      existing.sourceTurnId,
-      now,
-      now,
-      now,
-      nextExpiresAt,
-      nextFilePath,
-      nextFileHash
-    );
-  const newId = Number(res.lastInsertRowid);
-  const versionHash = computeMemoryVersionHash({
-    id: newId,
-    scope: existing.scope,
-    title: nextTitle,
-    content,
-    status: "active",
-    lastUsedAt: now,
-  });
-  return { ok: true, action: "superseded", id: newId, supersededId: existing.id, versionHash };
+      status: "active",
+      lastUsedAt: now,
+    });
+    return { ok: true, action: "superseded", id: newId, supersededId: existing.id, versionHash };
+  } catch (err) {
+    try { db.exec("ROLLBACK;"); } catch { /* ignore */ }
+    return {
+      ok: false,
+      action: "rejected",
+      reason: err instanceof Error ? err.message : "Failed to apply atomic memory correction.",
+    };
+  }
+}
+
+export function getEpisodicScopeGeneration(scope: string, baseDataDir?: string): number {
+  return getMemoryScopeGeneration(scope, baseDataDir);
 }
 
 export function countScopedActiveMemories(

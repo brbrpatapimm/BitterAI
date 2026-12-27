@@ -479,7 +479,7 @@ export async function POST(request: Request) {
     });
   }
   if (parsed.data.action === "pending_lesson_approve") {
-    const res = approvePendingLesson({ id: parsed.data.id });
+    const res = approvePendingLesson({ id: parsed.data.id, ownerId: auth.userId });
     if (!res.ok) return NextResponse.json({ ok: false, error: res.reason }, { status: 400 });
     return NextResponse.json({ ok: true, lesson: res.record, memoryId: res.memoryId });
   }

@@ -204,6 +204,7 @@ export function reflectAndLearnFromTurn(
           content: correction.rule,
           confidence: 0.94,
           sourceTurnId: trace.turnId,
+          expectedScopeGeneration: options.expectedScopeGeneration,
           baseDataDir: options.baseDataDir,
         });
         if (up.ok) {
@@ -255,6 +256,7 @@ export function reflectAndLearnFromTurn(
         content: episodeContent,
         confidence: trace.recoveredErrors > 0 ? 0.9 : 0.78,
         sourceTurnId: trace.turnId,
+        expectedScopeGeneration: options.expectedScopeGeneration,
         baseDataDir: options.baseDataDir,
       });
       if (ep.ok) {
