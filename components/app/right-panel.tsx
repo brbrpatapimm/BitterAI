@@ -196,9 +196,15 @@ function RightPanelTabContent(params: {
           onCreateProjectBitterMd={docs.createProjectBitterMd}
           workspaceKey={props.localCwd || props.workspaceId || "cloud-workspace"}
           workspaceId={props.workspaceId}
+          conversationId={props.conversationId}
           localCwd={props.localCwd}
           isDesktop={props.isDesktop}
           onSendCellToChat={props.onAskAiSelection}
+          onRefreshDocs={docs.refreshDocs}
+          onSessionMemoryEdit={docs.sessionMemoryEdit}
+          onSessionMemoryClear={docs.sessionMemoryClear}
+          onSessionMemoryMode={docs.sessionMemoryMode}
+          onRenameLegacyMemory={docs.renameLegacyMemory}
         />
       );
   }

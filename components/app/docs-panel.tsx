@@ -6,8 +6,15 @@ import { toast } from "sonner";
 import { cn } from "@/lib/utils";
 import { triggerTextDownload } from "@/lib/client-download";
 import { ScratchpadPanel } from "@/components/app/scratchpad-panel";
+import { SessionMemoryPanel } from "@/components/app/docs/session-memory-panel";
+import type { SessionMemoryMutationResult } from "@/components/app/docs/use-managed-docs";
 import type { EditorSelectionContext } from "@/components/app/monaco-panel";
 import type { DocsSubTab } from "@/components/app/right-panel/types";
+import {
+  SESSION_MEMORY_DOC_ID,
+  type SessionMemoryMode,
+  type SessionMemoryMutationOp,
+} from "@/lib/session-memory/types";
 import {
   computeTaskProgress,
   parseTaskChecklist,
@@ -30,9 +37,23 @@ interface DocsPanelProps {
   onCreateProjectBitterMd: () => Promise<{ ok: boolean; docId?: string; error?: string }>;
   workspaceKey: string;
   workspaceId?: string;
+  conversationId?: string | null;
   localCwd?: string;
   isDesktop?: boolean;
   onSendCellToChat?: (ctx: EditorSelectionContext) => void;
+  onRefreshDocs?: () => Promise<void>;
+  onSessionMemoryEdit?: (params: {
+    expectedRevision: number;
+    expectedGeneration: number;
+    operations: SessionMemoryMutationOp[];
+  }) => Promise<SessionMemoryMutationResult>;
+  onSessionMemoryClear?: (expectedGeneration: number) => Promise<SessionMemoryMutationResult>;
+  onSessionMemoryMode?: (params: {
+    mode: SessionMemoryMode;
+    expectedRevision: number;
+    expectedGeneration: number;
+  }) => Promise<SessionMemoryMutationResult>;
+  onRenameLegacyMemory?: (newName: string) => Promise<{ ok: boolean; docId?: string; error?: string }>;
 }
 
 function SimpleMarkdownView({ content }: { content: string }) {
@@ -182,9 +203,15 @@ export function DocsPanel({
   onCreateProjectBitterMd,
   workspaceKey,
   workspaceId,
+  conversationId,
   localCwd,
   isDesktop,
   onSendCellToChat,
+  onRefreshDocs,
+  onSessionMemoryEdit,
+  onSessionMemoryClear,
+  onSessionMemoryMode,
+  onRenameLegacyMemory,
 }: DocsPanelProps) {
   const allDocs = React.useMemo(
     () => [...snapshot.sessionDocs, ...snapshot.projectDocs, ...snapshot.globalDocs],
@@ -197,11 +224,12 @@ export function DocsPanel({
 
   const [editing, setEditing] = React.useState(false);
   const [draft, setDraft] = React.useState("");
+  const [legacyRenameName, setLegacyRenameName] = React.useState("legacy-memory.md");
 
   React.useEffect(() => {
     setEditing(false);
     setDraft(activeDoc?.content ?? "");
-  }, [activeDoc?.id, activeDoc?.content]);
+  }, [conversationId, activeDoc?.id, activeDoc?.content]);
 
   const handleSave = async () => {
     if (!activeDoc || saving) return;
@@ -213,6 +241,21 @@ export function DocsPanel({
     setEditing(false);
     toast.success(`${activeDoc.name} saved`);
   };
+
+  if (activeDoc && activeDoc.id === SESSION_MEMORY_DOC_ID && onSessionMemoryEdit && onSessionMemoryClear && onSessionMemoryMode) {
+    return (
+      <SessionMemoryPanel
+        key={`${conversationId ?? "none"}::${SESSION_MEMORY_DOC_ID}`}
+        doc={activeDoc}
+        snapshot={snapshot.sessionMemory}
+        saving={saving}
+        onRefresh={onRefreshDocs ?? (async () => {})}
+        onEdit={onSessionMemoryEdit}
+        onClear={onSessionMemoryClear}
+        onChangeMode={onSessionMemoryMode}
+      />
+    );
+  }
 
   if (activeDoc) {
     return (
@@ -256,17 +299,19 @@ export function DocsPanel({
                 >
                   <Download className="size-3" />
                 </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setDraft(activeDoc.content);
-                    setEditing(true);
-                  }}
-                  className="inline-flex h-7 items-center gap-1.5 rounded-md border border-border/60 px-2.5 text-xs text-foreground transition-colors hover:bg-secondary/50 active:bg-secondary/75 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-border/80"
-                >
-                  <Pencil className="size-3" />
-                  <span>Edit</span>
-                </button>
+                {!activeDoc.legacyCustom && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setDraft(activeDoc.content);
+                      setEditing(true);
+                    }}
+                    className="inline-flex h-7 items-center gap-1.5 rounded-md border border-border/60 px-2.5 text-xs text-foreground transition-colors hover:bg-secondary/50 active:bg-secondary/75 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-border/80"
+                  >
+                    <Pencil className="size-3" />
+                    <span>Edit</span>
+                  </button>
+                )}
               </>
             )}
           </div>
@@ -281,6 +326,39 @@ export function DocsPanel({
               aria-label={`Edit ${activeDoc.name}`}
               className="h-full min-h-[360px] w-full resize-none rounded-xl border border-border/60 bg-secondary/25 p-3 font-mono text-xs leading-relaxed text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-border/80"
             />
+          ) : activeDoc.legacyCustom ? (
+            <div className="space-y-3">
+              {onRenameLegacyMemory && (
+                <div className="flex flex-wrap items-center gap-2 rounded-lg border border-foreground/[0.06] bg-secondary/20 p-2.5 text-xs">
+                  <span className="text-muted-foreground">Legacy custom file (not auto-imported).</span>
+                  <input
+                    type="text"
+                    aria-label="New filename for legacy memory.md"
+                    value={legacyRenameName}
+                    onChange={(e) => setLegacyRenameName(e.target.value)}
+                    className="min-w-[140px] flex-1 rounded border border-border/70 bg-background px-2 py-1 font-mono text-xs text-foreground"
+                  />
+                  <button
+                    type="button"
+                    disabled={saving}
+                    onClick={() => {
+                      void onRenameLegacyMemory(legacyRenameName).then((res) => {
+                        if (!res.ok) {
+                          toast.error(res.error || "Failed to rename file");
+                        } else if (res.docId) {
+                          toast.success("Legacy file renamed");
+                          onSelectDoc(res.docId);
+                        }
+                      });
+                    }}
+                    className="rounded border border-border/70 bg-secondary/70 px-2.5 py-1 text-foreground hover:bg-secondary"
+                  >
+                    Rename
+                  </button>
+                </div>
+              )}
+              <SimpleMarkdownView content={activeDoc.content} />
+            </div>
           ) : activeDoc.id === "session:task" ? (
             <TaskDocView doc={activeDoc} onToggleTask={onToggleTask} />
           ) : (
