@@ -11,6 +11,8 @@ import {
 } from "@/lib/chat/turn-outcome/decision";
 import { buildPersistedTurnOutcome } from "@/lib/chat/turn-outcome/persist-helper";
 import { applyIncomingSessionEvent, readSessionRecoverySnapshot } from "@/lib/chat/session-recovery";
+import { captureTurnSessionMemory } from "@/lib/chat/turn-learning";
+import { mapOutcomeToLegacyTrace } from "@/lib/chat/turn-outcome/decision";
 import type { AgentToolItem, TurnOutcomeItem } from "@/lib/types";
 import type { PreparedChatTurn } from "@/lib/chat/prepare-chat-turn";
 
@@ -28,6 +30,10 @@ interface PersistFinalReplyInput {
   turnProgress: import("@/lib/chat/turn-progress").TurnRunProgress;
   auth: PreparedChatTurn["auth"];
   activeConversationId: PreparedChatTurn["activeConversationId"];
+  activeWorkspaceId?: PreparedChatTurn["activeWorkspaceId"];
+  workspaceMemoryScope?: PreparedChatTurn["workspaceMemoryScope"];
+  checkpointUserMessageId?: PreparedChatTurn["checkpointUserMessageId"];
+  knownSecrets?: PreparedChatTurn["knownSecrets"];
   canUseLocalFs: PreparedChatTurn["canUseLocalFs"];
   turnCheckpointId: string;
   fromQueue: PreparedChatTurn["fromQueue"];
@@ -144,7 +150,8 @@ export async function persistFinalReply(
   const {
     request, message, isPlanMode, turnMode, traceRecorder, persistPartialOnInterrupt,
     toolTurn, agentPrefs, send, collectedToolItems, turnProgress, auth,
-    activeConversationId, canUseLocalFs, turnCheckpointId, fromQueue, queueItemId,
+    activeConversationId, activeWorkspaceId, workspaceMemoryScope, checkpointUserMessageId,
+    knownSecrets, canUseLocalFs, turnCheckpointId, fromQueue, queueItemId,
     getPersistedUserMessageId, goalState,
   } = input;
 
@@ -263,6 +270,19 @@ export async function persistFinalReply(
     model_used: toolTurn.modelUsed,
     created_at: new Date().toISOString(),
   };
+
+  if (message) {
+    captureTurnSessionMemory({
+      auth, activeConversationId, activeWorkspaceId, message, agentPrefs, knownSecrets, signal: request?.signal,
+      learningWorkspaceScope: workspaceMemoryScope || traceRecorder?.workspaceScope,
+      turnId: traceRecorder?.turnId || turnCheckpointId,
+      sourceMessageId: getPersistedUserMessageId() ?? checkpointUserMessageId ?? undefined,
+      verificationEvidence: toolTurn.verificationEvidence ?? null,
+      aborted: Boolean(request?.signal.aborted),
+      outcomeStatus: mapOutcomeToLegacyTrace(turnOutcome.status, turnOutcome.noChangesReason),
+      onUpdated: (ev) => send("session_memory_updated", ev),
+    });
+  }
 
   send("done", {
     conversationId: activeConversationId,
