@@ -26,6 +26,7 @@ interface BuildTurnPromptBlocksInput {
   isExplicitControlSession: boolean;
   canUseLocalFs: boolean;
   message: string;
+  historyRows?: Array<{ role?: string | null; content?: string | null }>;
   recentContextText: string;
   isPlanMode: boolean;
   isDeepCoding: boolean;
@@ -50,6 +51,7 @@ export async function buildTurnPromptBlocks({
     isExplicitControlSession,
     canUseLocalFs,
     message,
+    historyRows,
     recentContextText,
     isPlanMode,
     isDeepCoding,
@@ -72,8 +74,22 @@ export async function buildTurnPromptBlocks({
       (s) => s.sourceKind === "external" && !hasDisableModelInvocationFrontmatter(s.content)
     ),
   ];
+  // Combine trailing consecutive user messages (when the user rapidly stacks 2-3 prompts
+  // before getting a reply) so skill ranking & auto-trigger retain instructions like "pakai skill unslop".
+  const stackedUserLines: string[] = [];
+  if (Array.isArray(historyRows) && historyRows.length > 0) {
+    for (let i = 0; i < Math.min(historyRows.length, 5); i++) {
+      const row = historyRows[i];
+      if (row?.role !== "user") break;
+      const t = String(row.content || "").trim();
+      if (t) stackedUserLines.unshift(t);
+    }
+  }
+  const effectiveSkillQuery =
+    stackedUserLines.length > 1 ? stackedUserLines.join("\n") : message;
+
   const promptTokens = new Set(
-    (message || "")
+    (effectiveSkillQuery || "")
       .toLowerCase()
       .split(/[^a-z0-9_-]+/)
       .filter((t) => t.length >= 2)
@@ -205,8 +221,8 @@ export async function buildTurnPromptBlocks({
       !directInvokedSkill &&
       !isDesktopControlTurn &&
       !isExplicitControlSession &&
-      message.trim()
-        ? matchAutoTriggeredSkills(message, enabledSkills, 2, recentContextText, { turnMode })
+      effectiveSkillQuery.trim()
+        ? matchAutoTriggeredSkills(effectiveSkillQuery, enabledSkills, 2, recentContextText, { turnMode })
         : desktopBitterCliSkill
           ? [desktopBitterCliSkill]
           : [];

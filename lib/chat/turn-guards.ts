@@ -152,14 +152,17 @@ export function evaluateStepGuards({
     if (retryUnfulfilledActionResult !== undefined) return retryUnfulfilledActionResult;
 
     const verifyMentionedFiles = () => {
+      const noEditsYet = !toolTurn.hadFileEdits;
+      const eligibleStep =
+        (toolsUsed.length === 0 && step < 4) ||
+        (noEditsYet && step < 18);
       if (
         calls.length === 0 &&
         canUseLocalFs &&
         !isPlanMode &&
         !isFinalWrapUpStep &&
         !turnProgress.unfulfilledAnnouncementNudged &&
-        toolsUsed.length === 0 &&
-        step < 4 &&
+        eligibleStep &&
         looksLikeUnfulfilledActionAnnouncement(stepProgress.stepText, message)
       ) {
         turnProgress.unfulfilledAnnouncementNudged = true;
@@ -174,8 +177,8 @@ export function evaluateStepGuards({
         chatMessages.push({
           role: "system",
           content: isCliXmlBridgeModel
-            ? "<proactive_follow_through>\nYou announced what you are about to create/do without emitting any Bitter AI XML `<tool_call>` block. Do NOT stop with narration alone and NEVER call native host tools — start your next output IMMEDIATELY at character 1 with `<tool_call><function=write_file><parameter=path>...</parameter><parameter=content>...</parameter></function></tool_call>` (or `generate_image`/`edit_file`/`preview_web`) to actually build and verify the files on disk in this SAME turn.\n</proactive_follow_through>"
-            : "<proactive_follow_through>\nYou announced what you are about to create/do without executing any tool calls (`write_file`, `edit_file`, `generate_image`, `run_command`). Do NOT stop with narration alone — immediately invoke the required declared tools right now to actually write the files to disk and verify them via `preview_web` / `run_verification` in this SAME turn.\n</proactive_follow_through>",
+            ? "<proactive_follow_through>\nYou announced what you are about to fix/apply/create without actually applying any `edit_file` or `write_file` call yet. Do NOT stop with narration alone and NEVER call native host tools — start your next output IMMEDIATELY at character 1 with `<tool_call><function=edit_file><parameter=path>...</parameter><parameter=target>...</parameter><parameter=replacement>...</parameter></function></tool_call>` (or `write_file`) to actually apply and verify the fix on disk in this SAME turn.\n</proactive_follow_through>"
+            : "<proactive_follow_through>\nYou announced what you are about to fix/apply/create without executing any `edit_file` or `write_file` changes yet. Do NOT stop with narration alone — immediately invoke `edit_file` or `write_file` right now to apply the changes to disk and verify them in this SAME turn.\n</proactive_follow_through>",
         });
         return { action: "returnValue" as const, value: { action: "returnValue" as const, value: "continue" as const } };
       }

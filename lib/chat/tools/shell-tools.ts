@@ -165,7 +165,7 @@ export async function handleRunCommand(context: ToolExecutionContext): Promise<T
     collectedToolItems.push(executedReq);
     const updateVerificationState = () => {
       const isVerifyOrTestCmd =
-        /\b(node\s+--test|npm test|npm run test|npx\b.*tsc|npm run lint|vitest|jest|pytest|runtests\.py|python(?:3)?\s+-m\s+(?:unittest|pytest)|cargo (?:check|test)|go test|gradlew(?:\.bat)?\s+(?:test|check|build)|mvn\s+(?:test|verify))\b/i.test(
+        /\b(node\s+--test|npm test|npm run test|npx\b.*tsc|npm run lint|vitest|jest|pytest|runtests\.py|python(?:3)?\s+-m\s+(?:unittest|pytest)|cargo (?:check|test|build)|go (?:test|build)|gradle(?:w)?(?:\.bat)?["']?\s+(?:test|check|build|assemble|jar|compileJava|classes)|mvn(?:\.cmd)?["']?\s+(?:test|verify|compile|package))\b/i.test(
           command
         );
       let tournamentEscalationHint: string | undefined;

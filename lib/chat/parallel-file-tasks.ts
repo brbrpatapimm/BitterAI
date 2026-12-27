@@ -1,5 +1,4 @@
-import { readAliasedValue } from "@/lib/chat/tools/arguments";
-import { readOptionalString } from "@/lib/chat/tools/arguments";
+import { readAliasedValue, readOptionalString, sanitizeToolFilePath } from "@/lib/chat/tools/arguments";
 import { buildDependencyGraph, findSymbolInWorkspace, searchCodeInWorkspace } from "@/lib/code-intel";
 import { listLocalEntries, readLocalFile } from "@/lib/local-fs";
 
@@ -7,9 +6,21 @@ import type { ParallelToolInput } from "./parallel-tool-input";
 
 export function scheduleReadFile(context: ParallelToolInput) {
   const { c, cArgs, parallelTasks, toolTurn, preExecutedReadFile } = context;
-  const p = String(
-    readAliasedValue(cArgs, ["path", "filePath", "file_path", "filename", "Path"]) ?? ""
-  ).trim();
+  const p = sanitizeToolFilePath(
+    readAliasedValue(cArgs, [
+      "path",
+      "filePath",
+      "file_path",
+      "filepath",
+      "file",
+      "target_file",
+      "targetFile",
+      "TargetFile",
+      "AbsolutePath",
+      "filename",
+      "Path",
+    ])
+  );
   if (p) {
     parallelTasks.push(async () => {
       preExecutedReadFile.set(c.id, readLocalFile(p, toolTurn.currentLocalCwd));
@@ -27,7 +38,10 @@ export function scheduleListFiles(context: ParallelToolInput) {
 
 export function scheduleSearchCode(context: ParallelToolInput) {
   const { c, cArgs, parallelTasks, toolTurn, preExecutedSearchCode } = context;
-  const q = String(cArgs.query ?? "").trim();
+  const q = String(
+    readAliasedValue(cArgs, ["query", "Query", "pattern", "Pattern", "search", "term", "keyword", "text"]) ?? ""
+  ).trim();
+  if (!q) return;
   parallelTasks.push(async () => {
     preExecutedSearchCode.set(
       c.id,

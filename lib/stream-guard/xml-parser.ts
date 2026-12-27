@@ -100,6 +100,9 @@ const RAW_CODE_PARAM_KEYS = new Set([
   "replacement_chunks",
   "questions",
   "html",
+  "code",
+  "script",
+  "calls",
 ]);
 
 function decodeXmlParamEntities(key: string, val: string): string {
@@ -140,7 +143,7 @@ function assignXmlParam(
   if (!cleaned && !forceString && rawValue === "") return;
   const keyLower = key.toLowerCase();
   args[key] =
-    forceString || (RAW_CODE_PARAM_KEYS.has(keyLower) && keyLower !== "edits" && keyLower !== "options" && keyLower !== "questions" && keyLower !== "replacementchunks" && keyLower !== "replacement_chunks")
+    forceString || (RAW_CODE_PARAM_KEYS.has(keyLower) && keyLower !== "edits" && keyLower !== "options" && keyLower !== "questions" && keyLower !== "replacementchunks" && keyLower !== "replacement_chunks" && keyLower !== "calls")
       ? cleaned
       : tryCoerceJsonValue(cleaned);
 }
@@ -197,7 +200,7 @@ function parseXmlParameters(body: string): Record<string, unknown> {
       );
       const keyLower = key.toLowerCase();
       args[key] =
-        forceString || (RAW_CODE_PARAM_KEYS.has(keyLower) && keyLower !== "edits" && keyLower !== "options" && keyLower !== "questions" && keyLower !== "replacementchunks" && keyLower !== "replacement_chunks")
+        forceString || (RAW_CODE_PARAM_KEYS.has(keyLower) && keyLower !== "edits" && keyLower !== "options" && keyLower !== "questions" && keyLower !== "replacementchunks" && keyLower !== "replacement_chunks" && keyLower !== "calls")
           ? cleaned
           : tryCoerceJsonValue(cleaned);
     }
@@ -227,23 +230,19 @@ function parseXmlParameters(body: string): Record<string, unknown> {
 
   // Fallback 2: direct child XML tags such as <path>foo.ts</path> or <content>...</content>
   // Runs both when no <parameter> tags matched OR when a parallel block dropped path/content tags.
-  const hasAnyPath = Boolean(
-    args.path || args.Path || args.filePath || args.file_path || args.target_file || args.targetFile || args.TargetFile || args.filename
-  );
-  const hasAnyPayload =
-    "content" in args ||
-    "Content" in args ||
-    "CodeContent" in args ||
-    "target" in args ||
-    "Target" in args ||
-    "TargetContent" in args ||
-    "old_string" in args ||
-    "oldString" in args ||
-    "edits" in args ||
-    "Edits" in args ||
-    "ReplacementChunks" in args ||
-    "start_anchor" in args ||
-    "insert_after" in args;
+  const hasNonEmptyKey = (keys: string[]) =>
+    keys.some((k) => {
+      const v = args[k];
+      return Array.isArray(v) ? v.length > 0 : typeof v === "string" ? v.trim().length > 0 : v !== undefined && v !== null;
+    });
+  const hasAnyPath = hasNonEmptyKey([
+    "path", "Path", "filePath", "file_path", "target_file", "targetFile", "TargetFile", "AbsolutePath", "filename",
+  ]);
+  const hasAnyPayload = hasNonEmptyKey([
+    "content", "Content", "CodeContent", "target", "Target", "TargetContent",
+    "old_string", "oldString", "edits", "Edits", "ReplacementChunks",
+    "start_anchor", "insert_after", "code", "calls", "query",
+  ]);
   if (Object.keys(args).length === 0 || !hasAnyPath || !hasAnyPayload) {
     const RESERVED_TAGS = new Set(["function", "tool_call", "function_call", "invoke", "parameter"]);
     const directTagRe = /<([a-zA-Z][a-zA-Z0-9_.-]{0,40})>([\s\S]*?)<\/\1>/g;

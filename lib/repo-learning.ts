@@ -30,13 +30,13 @@ export interface ExtractedRepoOperationalRule {
 }
 
 const TEST_CMD_RE =
-  /^(?:npx\s+|pnpm\s+|yarn\s+|bun\s+|uv\s+run\s+)?(?:node\s+--test\b|npm\s+(?:run\s+)?test(?::\S+)?\b|pnpm\s+test\b|yarn\s+test\b|bun\s+test\b|vitest\b|jest\b|mocha\b|ava\b|pytest\b|python(?:3)?\s+-m\s+(?:unittest|pytest)\b|cargo\s+test\b|go\s+test\b|dotnet\s+test\b|mvn\s+test\b|gradle\s+test\b)/i;
+  /^(?:npx\s+|pnpm\s+|yarn\s+|bun\s+|uv\s+run\s+)?(?:node\s+--test\b|npm\s+(?:run\s+)?test(?::\S+)?\b|pnpm\s+test\b|yarn\s+test\b|bun\s+test\b|vitest\b|jest\b|mocha\b|ava\b|pytest\b|python(?:3)?\s+-m\s+(?:unittest|pytest)\b|cargo\s+test\b|go\s+test\b|dotnet\s+test\b|mvn(?:\.cmd)?\s+test\b|(?:\.[\\/])?gradlew?(?:\.bat)?\s+(?:test|check)\b|&\s*["'][^"']*gradle(?:w)?(?:\.bat)?["']\s+(?:test|check)\b)/i;
 
 const VERIFY_CMD_RE =
   /^(?:npx\s+|pnpm\s+|yarn\s+|bun\s+|uv\s+run\s+)?(?:tsc\b|eslint\b|biome\b|ruff\b|mypy\b|flake8\b|pyright\b|cargo\s+(?:check|clippy)\b|go\s+vet\b|npm\s+run\s+(?:lint|typecheck|check|eval(?::\S+)?)\b|pnpm\s+(?:lint|typecheck)\b)/i;
 
 const BUILD_CMD_RE =
-  /^(?:npx\s+|pnpm\s+|yarn\s+|bun\s+)?(?:npm\s+run\s+build(?::\S+)?\b|pnpm\s+build\b|yarn\s+build\b|cargo\s+build\b|go\s+build\b|dotnet\s+build\b|vite\s+build\b|next\s+build\b)/i;
+  /^(?:(?:\$env:JAVA_HOME\s*=\s*["'][^"']+["']\s*;\s*)?(?:npx\s+|pnpm\s+|yarn\s+|bun\s+)?(?:npm\s+run\s+build(?::\S+)?\b|pnpm\s+build\b|yarn\s+build\b|cargo\s+build\b|go\s+build\b|dotnet\s+build\b|vite\s+build\b|next\s+build\b|(?:\.[\\/])?gradlew?(?:\.bat)?\s+(?:build|assemble|jar|compileJava|classes)\b|&\s*["'][^"']*gradle(?:w)?(?:\.bat)?["']\s+(?:build|assemble|jar|compileJava|classes)\b|mvn(?:\.cmd)?\s+(?:compile|package|verify)\b))/i;
 
 const UNSAFE_OR_EPHEMERAL_CMD_RE =
   /(?:rm\s+-rf|del\s+\/[fq]|remove-item|git\s+push|git\s+reset\s+--hard|curl\s+|wget\s+|invoke-webrequest|node\s+-e\b|python(?:3)?\s+-c\b|@['"]|<<\s*\w|password|token|secret|api[_-]?key|bearer\s+)/i;
@@ -133,24 +133,31 @@ export function cleanupPollutedRepoRuleBuckets(options?: {
 }
 
 function sanitizeReusableCommand(raw: string): string | null {
-  const singleLine = (raw || "").replace(/\r?\n/g, " ").replace(/\s+/g, " ").trim();
-  if (!singleLine || singleLine.length < 4 || singleLine.length > 240) return null;
+  const singleLine = (raw || "").replace(/\r?\n/g, " ; ").replace(/\s+/g, " ").trim();
+  if (!singleLine || singleLine.length < 4 || singleLine.length > 360) return null;
 
   // Reject unsafe shell constructs across the full line
   if (UNSAFE_OR_EPHEMERAL_CMD_RE.test(singleLine)) return null;
 
-  // Split PowerShell `;` chains (e.g. `cd "C:\repo"; node --test foo.test.mjs; git status -s`)
-  // and pick the clean reusable segment matching a test/verify/build runner (or first clean cmd).
+  // Split PowerShell `;` chains (e.g. `cd "C:\repo"; $env:JAVA_HOME="..."; & "...\gradle.bat" build`)
+  // and pick the clean reusable segment matching a test/verify/build runner (optionally preserving $env:JAVA_HOME).
   const rawSegments = singleLine
     .split(";")
     .map((s) => s.trim())
     .filter((s) => s.length >= 4 && !/^(?:cd|set-location|pushd|popd)\b/i.test(s));
 
+  let javaHomePrefix = "";
   const candidates = rawSegments.length > 0 ? rawSegments : [singleLine];
   const cleanSegments: string[] = [];
   for (const seg of candidates) {
-    if (seg.length < 4 || seg.length > 110) continue;
-    if (/[&|]{1,2}|`|\$\(/.test(seg)) continue;
+    if (/^\$env:JAVA_HOME\s*=\s*["'][^"']+["']$/i.test(seg) && scanMemorySafety(seg).safe) {
+      javaHomePrefix = seg;
+      continue;
+    }
+    if (seg.length < 4 || seg.length > 180) continue;
+    // Allow leading PowerShell call operator `& "path\to\tool.bat" ...` while blocking pipes, backgrounding, or subshells
+    const withoutCallOp = seg.replace(/^&\s*/, "");
+    if (/[&|]{1,2}|`|\$\(/.test(withoutCallOp)) continue;
     if (UNSAFE_OR_EPHEMERAL_CMD_RE.test(seg)) continue;
     if (!scanMemorySafety(seg).safe) continue;
     cleanSegments.push(seg);
@@ -159,7 +166,12 @@ function sanitizeReusableCommand(raw: string): string | null {
 
   // Prefer a segment recognized as a test/verify/build command over trailing `git status`
   const operational = cleanSegments.find((s) => classifyCommand(s) !== null);
-  return operational ?? cleanSegments[0];
+  const chosen = operational ?? cleanSegments[0];
+  if (javaHomePrefix && /\bgradle(?:w)?(?:\.bat)?\b|\bmvn\b/i.test(chosen)) {
+    const combined = `${javaHomePrefix}; ${chosen}`;
+    if (combined.length <= 240 && scanMemorySafety(combined).safe) return combined;
+  }
+  return chosen;
 }
 
 function formatDurationBadge(durationMs: number): string {

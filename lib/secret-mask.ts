@@ -17,7 +17,12 @@ const DB_URL_PASSWORD_RE =
   /((?:postgres(?:ql)?|mysql|mariadb|mongodb(?:\+srv)?|redis|rediss):\/\/[^:\s/]+:)([^@\s/]+)(@)/gi;
 
 const KNOWN_KEY_TOKEN_RE =
-  /\b(?:sk-[a-zA-Z0-9._-]{8,}|gsk_[a-zA-Z0-9._-]{8,}|csk_[a-zA-Z0-9._-]{8,}|nvapi-[a-zA-Z0-9._-]{8,}|AIza[a-zA-Z0-9._-]{16,}|hf_[a-zA-Z0-9._-]{8,}|ghp_[a-zA-Z0-9._-]{8,}|github_pat_[a-zA-Z0-9._-]{8,}|xai-[a-zA-Z0-9._-]{8,}|sk-or-v1-[a-zA-Z0-9._-]{8,}|mcmcp_[a-zA-Z0-9._-]{8,}|AKIA[0-9A-Z]{16}|xox[baprs]-[A-Za-z0-9-]{10,}|eyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,})\b/g;
+  /\b(?:sk-[a-zA-Z0-9._-]{8,}|gsk_[a-zA-Z0-9._-]{8,}|csk_[a-zA-Z0-9._-]{8,}|nvapi-[a-zA-Z0-9._-]{8,}|AIza[a-zA-Z0-9._-]{16,}|hf_[a-zA-Z0-9._-]{8,}|ghp_[a-zA-Z0-9._-]{8,}|github_pat_[a-zA-Z0-9._-]{8,}|xai-[a-zA-Z0-9._-]{8,}|sk-or-v1-[a-zA-Z0-9._-]{8,}|mcmcp_[a-zA-Z0-9._-]{12,}|AKIA[0-9A-Z]{16}|xox[baprs]-[A-Za-z0-9-]{10,}|eyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,})\b/g;
+
+// Never misclassify legitimate workspace script/code filenames (e.g. `mcmcp_record.py`, `sk-config.json`)
+// as secret API tokens when scanning paths or shell commands.
+const SOURCE_FILENAME_EXT_RE =
+  /\.(?:py|js|mjs|cjs|ts|tsx|jsx|java|kt|rs|go|c|cpp|h|cs|json|jsonl|md|txt|log|csv|yml|yaml|xml|html|css|sh|ps1|bat|cmd|exe|jar|zip|png|jpg|jpeg|webp)$/i;
 
 // Matches any `Bearer <token>` regardless of header syntax (HTTP colon, PowerShell `=`, JSON, curl)
 const BEARER_TOKEN_RE = /(\bBearer\s+)([A-Za-z0-9._~+/=-]{10,})/gi;
@@ -59,7 +64,9 @@ export function redactSecrets(
     }
   );
 
-  out = out.replace(KNOWN_KEY_TOKEN_RE, (match) => maskApiKey(match));
+  out = out.replace(KNOWN_KEY_TOKEN_RE, (match) =>
+    SOURCE_FILENAME_EXT_RE.test(match) ? match : maskApiKey(match)
+  );
 
   return out;
 }

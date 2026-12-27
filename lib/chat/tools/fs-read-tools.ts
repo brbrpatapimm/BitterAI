@@ -1,5 +1,4 @@
-import { readAliasedValue } from "@/lib/chat/tools/arguments";
-import { readOptionalString } from "@/lib/chat/tools/arguments";
+import { readAliasedValue, readOptionalString, sanitizeToolFilePath } from "@/lib/chat/tools/arguments";
 import { normalizeWorkspacePath } from "@/lib/workspace-files";
 import { searchCodeInWorkspace } from "@/lib/code-intel";
 import { formatFileWithHashAnchors, listLocalEntries, readLocalFile } from "@/lib/local-fs";
@@ -75,9 +74,35 @@ export function handleReadFile(
     send,
     toolTurn,
    } = context;
-  const rawPath = String(
-    readAliasedValue(args, ["path", "filePath", "file_path", "filename", "Path"]) ?? ""
-  ).trim();
+  const rawPath = sanitizeToolFilePath(
+    readAliasedValue(args, [
+      "path",
+      "filePath",
+      "file_path",
+      "filepath",
+      "file",
+      "target_file",
+      "targetFile",
+      "TargetFile",
+      "AbsolutePath",
+      "filename",
+      "Path",
+    ])
+  );
+  if (!rawPath) {
+    send("tool_call", { name: "read_file", path: "(missing path)" });
+    chatMessages.push({
+      role: "tool",
+      tool_call_id: call.id,
+      content: JSON.stringify({
+        ok: false,
+        invalidArguments: true,
+        error:
+          'Missing required "path" parameter for read_file. Pass a concrete file path (e.g. {"path": "src/Main.java"}).',
+      }),
+    });
+    return;
+  }
   const parseLineArg = (v: unknown): number | undefined => {
     if (typeof v === "number" && Number.isFinite(v) && v >= 1) return Math.floor(v);
     if (typeof v === "string" && /^\s*\d+\s*$/.test(v)) {
@@ -190,7 +215,23 @@ export function handleSearchCode(
     preExecutedSearchCode,
     toolTurn,
    } = context;
-  const q = String(args.query ?? "").trim();
+  const q = String(
+    readAliasedValue(args, ["query", "Query", "pattern", "Pattern", "search", "term", "keyword", "text"]) ?? ""
+  ).trim();
+  if (!q) {
+    send("tool_call", { name: "search_code", path: "(missing query)", count: 0 });
+    chatMessages.push({
+      role: "tool",
+      tool_call_id: call.id,
+      content: JSON.stringify({
+        ok: false,
+        invalidArguments: true,
+        error:
+          'Missing required "query" parameter for search_code. Pass a non-empty search string in "query".',
+      }),
+    });
+    return;
+  }
   if (!canUseLocalFs) {
     const hits = Array.from(fileMap.entries())
       .filter(([, content]) => content.toLowerCase().includes(q.toLowerCase()))

@@ -90,7 +90,22 @@ function tryCrossTurnReuse(
     role: "system",
     content: text,
   }));
-  return { reuse: true, mode: "cross-turn", deltaMessages: [...sysDeltas, lastMsg] };
+  // Preserve ALL trailing stacked consecutive user messages (e.g. when a user fires 2-3
+  // rapid follow-ups in a row without an assistant reply in between) so no earlier
+  // constraint is silently dropped during warm ACP session reuse.
+  const trailingUserMsgs: unknown[] = [];
+  for (let i = messages.length - 1; i >= 0 && trailingUserMsgs.length < 6; i--) {
+    const m = messages[i] as { role?: string } | undefined;
+    if (m?.role === "user") trailingUserMsgs.unshift(m);
+    else break;
+  }
+  const newUserCount =
+    userTurnCount > prev.userTurnCount
+      ? Math.min(trailingUserMsgs.length, userTurnCount - prev.userTurnCount)
+      : 1;
+  const forwardedUsers =
+    trailingUserMsgs.length > 0 ? trailingUserMsgs.slice(-Math.max(1, newUserCount)) : [lastMsg];
+  return { reuse: true, mode: "cross-turn", deltaMessages: [...sysDeltas, ...forwardedUsers] };
 }
 
 export function resolveAcpSessionReuse(

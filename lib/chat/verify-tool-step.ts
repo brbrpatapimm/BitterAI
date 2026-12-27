@@ -167,9 +167,9 @@ export function verifyToolStep({
       }
     }
 
-    // Two-Stage Escalating Anti-Analysis-Paralysis Pacing Guard (giant repos like 6,000-file Django):
-    // Stage 1: after >=7 steps & >=14 reads/searches OR >110s with 0 edits, push hypothesis-first edit+test.
-    // Stage 2: after >=12 steps & >=22 reads/searches OR >200s with 0 edits, issue mandatory edit-test checkpoint.
+    // Two-Stage Escalating Anti-Analysis-Paralysis Pacing Guard:
+    // Stage 1: after >=5 steps & >=10 reads/searches OR >75s with >=6 reads and 0 edits, push hypothesis-first edit+test.
+    // Stage 2: after >=9 steps & >=16 reads/searches OR >140s with 0 edits, issue mandatory edit-test checkpoint.
   };
   recordProgressAndPacing();
   const enforceActionPacing = () => {
@@ -182,27 +182,27 @@ export function verifyToolStep({
     ) {
       if (
         turnProgress.actionPacingStage === 0 &&
-        ((step >= 7 && turnProgress.explorationCallsBeforeEdit >= 14) ||
-          (elapsedBeforeEditMs >= 110_000 && turnProgress.explorationCallsBeforeEdit >= 8))
+        ((step >= 5 && turnProgress.explorationCallsBeforeEdit >= 10) ||
+          (elapsedBeforeEditMs >= 75_000 && turnProgress.explorationCallsBeforeEdit >= 6))
       ) {
         turnProgress.actionPacingStage = 1;
         traceRecorder.recordGuard("action_pacing:stage1");
         chatMessages.push({
           role: "system",
           content:
-            "<action_pacing_nudge level=\"1\">\nYou have spent 7+ steps / 14+ read/search calls (or >110s) with 0 file edits yet. Stop broad codebase/git-history exploration — synthesize your best root-cause hypothesis NOW, apply your minimal surgical patch with `edit_file`, and immediately run the targeted test suite. Real test pass/fail output converges far faster than speculative reading.\n</action_pacing_nudge>",
+            "<action_pacing_nudge level=\"1\">\nYou have spent 5+ steps / 10+ read/search calls (or >75s) with 0 file edits yet. Stop broad codebase/git-history exploration — synthesize your best root-cause hypothesis NOW, apply your minimal surgical patch with `edit_file`, and immediately run the targeted test/build check. Real build/test output converges far faster than speculative reading.\n</action_pacing_nudge>",
         });
       } else if (
         turnProgress.actionPacingStage === 1 &&
-        ((step >= 12 && turnProgress.explorationCallsBeforeEdit >= 22) ||
-          elapsedBeforeEditMs >= 200_000)
+        ((step >= 9 && turnProgress.explorationCallsBeforeEdit >= 16) ||
+          elapsedBeforeEditMs >= 140_000)
       ) {
         turnProgress.actionPacingStage = 2;
         traceRecorder.recordGuard("action_pacing:stage2_mandatory");
         chatMessages.push({
           role: "system",
           content:
-            "<action_pacing_nudge level=\"2\" mandatory=\"true\">\nMANDATORY EDIT-TEST CHECKPOINT: You have completed 12+ steps / 22+ reads (or >200s) with ZERO edits applied. Do NOT call `search_code`, `git log`, or read unrelated files on your next step. Apply your best minimal surgical `edit_file` to the primary suspect source file on THIS VERY NEXT STEP and run the test suite right away so concrete test feedback guides your next refinement!\n</action_pacing_nudge>",
+            "<action_pacing_nudge level=\"2\" mandatory=\"true\">\nMANDATORY EDIT-TEST CHECKPOINT: You have completed 9+ steps / 16+ reads (or >140s) with ZERO edits applied. Do NOT call `search_code`, `git log`, or read unrelated files on your next step. Apply your best minimal surgical `edit_file` to the primary suspect source file on THIS VERY NEXT STEP and run the build/test check right away!\n</action_pacing_nudge>",
         });
       }
     }

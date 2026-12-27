@@ -337,12 +337,18 @@ export function looksLikeUnfulfilledActionAnnouncement(
   if (trimmed.length < 18 || trimmed.length > 1400 || trimmed.includes("```")) return false;
 
   const userAskedForAction =
-    /\b(buat(?:kan)?|bikin(?:kan)?|create|build|make|write|tulis(?:kan)?|edit|ubah|fix|perbaiki|benerin|tambah(?:kan)?|implement(?:asi)?|install|instal|setup|refactor|redesign|poles|polish|konversi|convert|jalankan|run)\b/i.test(
+    /\b(buat(?:kan)?|bikin(?:kan)?|create|build|make|write|tulis(?:kan)?|edit|ubah|fix|perbaiki|benerin|bereskan|selesaikan|tambah(?:kan)?|terapkan|apply|implement(?:asi)?|install|instal|setup|refactor|redesign|poles|polish|konversi|convert|jalankan|run|update|perbarui|ganti|patch|lanjut(?:kan)?|kerjakan)\b/i.test(
       userMessage
     );
   if (!userAskedForAction) return false;
 
-  return /\b(saya akan (?:langsung |segera )?(?:membuat|buat|membangun|bangun|menulis|tulis|mengedit|edit|memperbaiki|perbaiki|menjalankan|jalankan|memulai|mulai|mengerjakan|menyiapkan)|akan saya (?:langsung )?(?:buat|kerjakan|tulis|bangun|perbaiki)|mari kita (?:buat|bangun|mulai|tulis)|konsep yang saya pilih|i(?:'ll| will) (?:go ahead and |now |immediately |directly )?(?:create|build|make|write|edit|fix|update|implement|run|start|set up|generate)|let me (?:create|build|make|write|edit|fix|start|set up|generate)|i(?:'m| am) going to (?:create|build|make|write|implement))\b/i.test(
+  const reportsCompletedAction =
+    /\b(?:(?:sudah|telah)\s+(?:saya\s+|di(?:perbaiki|terapkan|ubah|edit|buat|tulis|pasang|update|perbarui|bangun|ganti))|berhasil\s+(?:di(?:perbaiki|terapkan|ubah|edit|buat|tulis|pasang|update|perbarui|bangun|ganti)|memperbaiki|menerapkan)|(?:already|have|has)\s+(?:fixed|applied|updated|created|built|edited|implemented|written))\b/i.test(
+      trimmed
+    );
+  if (reportsCompletedAction) return false;
+
+  return /\b(saya akan (?:langsung |segera )?(?:membuat|buat|membangun|bangun|menulis|tulis|mengedit|edit|memperbaiki|perbaiki|menerapkan|terapkan|mengubah|ubah|memperbarui|perbarui|menjalankan|jalankan|memulai|mulai|mengerjakan|menyiapkan)|akan saya (?:langsung |segera )?(?:buat|kerjakan|tulis|bangun|perbaiki|terapkan|ubah|perbarui)|saya (?:langsung|segera) (?:membuat|buat|membangun|bangun|menulis|tulis|mengedit|edit|memperbaiki|perbaiki|menerapkan|terapkan|mengubah|ubah|memperbarui|perbarui|menjalankan|jalankan|mengerjakan)|(?:sekarang )?saya (?:memperbaiki|perbaiki|menerapkan|terapkan|mengubah|ubah|mengedit|edit|membuat|buat|memperbarui|perbarui) sekarang|sekarang saya (?:memperbaiki|perbaiki|menerapkan|terapkan|mengubah|ubah|mengedit|edit|membuat|buat|memperbarui|perbarui)|langsung saya (?:perbaiki|terapkan|ubah|edit|buat|kerjakan|perbarui)|mari kita (?:buat|bangun|mulai|tulis)|konsep yang saya pilih|i(?:'ll| will) (?:go ahead and |now |immediately |directly )?(?:create|build|make|write|edit|fix|apply|update|implement|run|start|set up|generate)|let me (?:create|build|make|write|edit|fix|apply|start|set up|generate)|i(?:'m| am) (?:going to|about to) (?:create|build|make|write|edit|fix|apply|update|implement)|i(?:'m| am) now (?:creating|building|writing|editing|fixing|applying|updating|implementing))\b/i.test(
     trimmed
   );
 }

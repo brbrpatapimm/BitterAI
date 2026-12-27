@@ -7,11 +7,11 @@ import type {
 } from "./types";
 
 const TEST_RUNNER_CMD_RE =
-  /\b(vitest|jest|pytest|mocha|ava|tap|unittest|node\s+--test|npm\s+test|npm\s+run\s+test\b|pnpm\s+test|yarn\s+test|bun\s+test|cargo\s+test|go\s+test|runtests\.py|gradlew(?:\.bat)?\s+test|mvn\s+test)\b/i;
+  /\b(vitest|jest|pytest|mocha|ava|tap|unittest|node\s+--test|npm\s+test|npm\s+run\s+test\b|pnpm\s+test|yarn\s+test|bun\s+test|cargo\s+test|go\s+test|runtests\.py|gradle(?:w)?(?:\.bat)?["']?\s+(?:test|check)\b|mvn(?:\.cmd)?["']?\s+test\b)\b/i;
 
 const LINT_CMD_RE = /\b(eslint|npm\s+run\s+lint\b|pnpm\s+lint\b|yarn\s+lint\b|ruff\s+check|flake8|biome\s+check|cargo\s+clippy)\b/i;
 const TYPECHECK_CMD_RE = /\b(tsc\b|typecheck|npm\s+run\s+typecheck\b|mypy\b|pyright\b|basedpyright\b|cargo\s+check)\b/i;
-const BUILD_CMD_RE = /\b(npm\s+run\s+build\b|pnpm\s+build\b|yarn\s+build\b|next\s+build|vite\s+build|cargo\s+build|go\s+build|gradlew(?:\.bat)?\s+build|mvn\s+(?:compile|package))\b/i;
+const BUILD_CMD_RE = /\b(npm\s+run\s+build\b|pnpm\s+build\b|yarn\s+build\b|next\s+build|vite\s+build|cargo\s+build|go\s+build|gradle(?:w)?(?:\.bat)?["']?\s+(?:build|assemble|jar|compileJava|classes)|mvn(?:\.cmd)?["']?\s+(?:compile|package|verify))\b/i;
 
 const RUNNER_HELP_OR_LIST_CMD_RE =
   /(?:(?:^|\s)(?:--help|-h|--version|--list-tests|--collect-only|--listTests)\b|^\s*(?:node|python|python3|npm|pnpm|yarn|bun|git|cargo|go|rustc)\s+-(?:v|V)\s*$)/i;
