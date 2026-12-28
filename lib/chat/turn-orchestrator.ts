@@ -268,7 +268,9 @@ export async function runChatTurn(
 
     const computeStepBudgetChars = () => {
       const activeTargetModel = turnProgress.stickyWorkingModel || modelChain[0] || "";
-      const isHighContextAcpModel = /^antigravity::/i.test(activeTargetModel);
+      const isHighContextAcpModel = /^(?:antigravity|codex-cli|claude-cli)::/i.test(
+        activeTargetModel
+      );
       // High-context ACP models (200K-1M windows) keep warm server-side KV-cache up to ~105K tokens
       // so long 20-40 step builds do NOT thrash compaction or reset sessions mid-turn.
       return isHighContextAcpModel

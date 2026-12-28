@@ -1,6 +1,6 @@
 import "server-only";
 
-import { resetAgyAcpDaemon, resolveAgyBinaryPath } from "@/lib/cli-provider-compat";
+import { resetAgyAcpDaemon, resetCodexAppServer, resolveAgyBinaryPath } from "@/lib/cli-provider-compat";
 import {
   fetchPresetModels,
   listCloudProviderConfigs,
@@ -190,6 +190,9 @@ export function disconnectHubProvider(
     cancelAgyLoginFlow();
     resetAgyAcpDaemon();
     clearAgyModelsCache();
+  }
+  if (providerId === "chatgpt") {
+    resetCodexAppServer();
   }
 
   const store = readHubStore(baseDataDir);

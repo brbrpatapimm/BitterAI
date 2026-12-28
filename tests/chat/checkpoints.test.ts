@@ -21,6 +21,8 @@ const { resolveAuth } = vi.hoisted(() => ({ resolveAuth: vi.fn() }));
 vi.mock("@/lib/auth", () => ({ resolveAuth }));
 vi.mock("@/lib/cli-provider-compat", () => ({
   invalidateAcpSessionForConversation: async () => true,
+  invalidateCodexSessionForConversation: () => false,
+  invalidateClaudeSessionForConversation: () => false,
 }));
 vi.mock("@/lib/llm", () => ({ fetchLiveModels: vi.fn(), getClientForModel: vi.fn() }));
 vi.mock("@/lib/local-fs", () => ({ isLocalDesktopRuntime: () => true }));
