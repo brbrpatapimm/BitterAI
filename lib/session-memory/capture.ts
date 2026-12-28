@@ -27,6 +27,8 @@ export interface CaptureSessionMemoryInput {
   aborted?: boolean;
   outcomeStatus?: "success" | "partial" | "error" | "aborted";
   verificationEvidence?: VerificationEvidence | null;
+  modifiedFiles?: string[];
+  executedCommands?: Array<{ command: string; exitCode: number }>;
   knownSecrets?: string[];
   isStillAuthorized?: () => boolean;
   baseDataDir?: string;
@@ -62,7 +64,16 @@ const DECISION_INTENT_RE =
   /(?:^|[.!?\n]\s*)(?:(?:untuk\s+sesi\s+ini\s+)?ingat(?:\s+untuk\s+sesi\s+ini)?(?:\s+keputusan(?:\s+kita)?|\s+bahwa)?\s*[:,-]?|keputusan\s+(?:kita|sesi(?:\s+ini)?)\s*[:,-]?|(?:for\s+this\s+session\s+)?remember(?:\s+for\s+this\s+session)?(?:\s+that|\s+the\s+decision)?\s*[:,-]?|our\s+decision(?:\s+for\s+this\s+session)?\s*(?:is|:))\s+(.+)/i;
 
 const EXPLICIT_STYLE_PREF_RE =
-  /\b(english\s+only|bahasa\s+inggris\s+(?:saja|only)|indonesian\s+only|bahasa\s+indonesia\s+(?:saja|only)|no\s+ai\s+slop|tanpa\s+ai\s+slop)\b/i;
+  /\b(english\s+only|bahasa\s+inggris\s+(?:saja|only)|indonesian\s+only|bahasa\s+indonesia\s+(?:saja|only)|no\s+ai\s+slop|tanpa\s+ai\s+slop|(?:ke|dalam)\s+bahasa\s+(?:inggris|indonesia)|(?:write|rewrite|translate)\s+(?:all\s+|everything\s+)?in\s+(?:english|indonesian))\b/i;
+
+const EXPLICIT_SKILL_PREF_RE =
+  /\b(?:pakai|gunakan|use)\s+skill\s+([a-z0-9._-]{2,40})\b/i;
+
+const CHECK_OR_BUILD_CMD_RE =
+  /\b(?:npm\s+run\s+(?:check|lint|build|test|typecheck)|pnpm\s+(?:check|lint|build|test|typecheck)|yarn\s+(?:check|lint|build|test)|npx\s+(?:tsc|eslint|vitest|jest)|vitest|jest|pytest|cargo\s+(?:check|test|build)|gradle(?:w)?|mvn|lint\.mjs)\b/i;
+
+const VCS_MILESTONE_CMD_RE =
+  /\b(?:git\s+(?:commit|push|tag)|gh\s+(?:pr\s+create|pr\s+merge|repo\s+create|release\s+create))\b/i;
 
 const AMBIGUOUS_VALUE_RE = /^(?:itu|ini|tadi|that|this|it|maybe|mungkin|nanti|later)$/i;
 
@@ -171,12 +182,146 @@ function buildVerifiedReceiptOp(
     type: "add",
     kind: "fact",
     topicKey: normalizeTopicKey(`verify:${evidence.kind || "command"}`),
+    replacesTopicKey: normalizeTopicKey(`verify:${evidence.kind || "command"}`),
     value: summaryRaw,
     source: "verified_tool",
     sourceTurnId: turnId,
     receiptId,
     snapshotId,
   };
+}
+
+function normalizeModifiedFilePath(raw: string): string {
+  return raw.trim().replace(/\\/g, "/").replace(/^\.\/+/, "");
+}
+
+function extractExistingModifiedFiles(entries: Array<{ status: string; topicKey: string; value: string }>): string[] {
+  const existing = entries.find((e) => e.status === "active" && e.topicKey === "session:files-modified");
+  if (!existing) return [];
+  const colonIdx = existing.value.indexOf(":");
+  if (colonIdx < 0) return [];
+  return existing.value
+    .slice(colonIdx + 1)
+    .split(",")
+    .map((p) => p.replace(/\s*\(\+\d+\s+more\)\s*$/i, "").trim())
+    .filter(Boolean);
+}
+
+function buildModifiedFilesOp(
+  modifiedFiles: string[] | undefined,
+  existingEntries: Array<{ status: string; topicKey: string; value: string }>,
+  turnId: string,
+  knownSecrets?: string[]
+): SessionMemoryMutationOp | null {
+  if (!Array.isArray(modifiedFiles) || modifiedFiles.length === 0) return null;
+  const merged = new Set<string>(extractExistingModifiedFiles(existingEntries));
+  let addedAny = false;
+  for (const raw of modifiedFiles) {
+    const clean = normalizeModifiedFilePath(String(raw ?? ""));
+    if (!clean || clean.length > 140) continue;
+    if (!merged.has(clean)) addedAny = true;
+    merged.add(clean);
+  }
+  const allPaths = Array.from(merged);
+  if (allPaths.length === 0 || (!addedAny && existingEntries.some((e) => e.status === "active" && e.topicKey === "session:files-modified"))) {
+    return null;
+  }
+  const shown: string[] = [];
+  let charBudget = 240;
+  for (const p of allPaths) {
+    const extra = (shown.length > 0 ? 2 : 0) + p.length;
+    if (shown.length >= 10 || charBudget - extra < 24) break;
+    shown.push(p);
+    charBudget -= extra;
+  }
+  const remaining = allPaths.length - shown.length;
+  const suffix = remaining > 0 ? ` (+${remaining} more)` : "";
+  const summaryRaw = `Modified files (${allPaths.length}): ${shown.join(", ")}${suffix}`;
+  if (!isSafeCandidate(summaryRaw, knownSecrets)) return null;
+  const receiptId = crypto
+    .createHash("sha256")
+    .update(`files:${turnId}:${allPaths.join("|")}`)
+    .digest("hex")
+    .slice(0, 16);
+  return {
+    type: "add",
+    kind: "fact",
+    topicKey: "session:files-modified",
+    replacesTopicKey: "session:files-modified",
+    value: summaryRaw,
+    source: "verified_tool",
+    sourceTurnId: turnId,
+    receiptId,
+    snapshotId: `F-${turnId}`,
+  };
+}
+
+function buildExecutedCommandOps(
+  executedCommands: Array<{ command: string; exitCode: number }> | undefined,
+  hasPrimaryVerificationReceipt: boolean,
+  turnId: string,
+  knownSecrets?: string[]
+): SessionMemoryMutationOp[] {
+  if (!Array.isArray(executedCommands) || executedCommands.length === 0) return [];
+  const ops: SessionMemoryMutationOp[] = [];
+  let lastCheckCmd: string | null = null;
+  let lastVcsCmd: string | null = null;
+  for (const entry of executedCommands) {
+    if (entry.exitCode !== 0) continue;
+    const rawCmd = (entry.command || "").trim();
+    if (!rawCmd) continue;
+    if (!hasPrimaryVerificationReceipt && CHECK_OR_BUILD_CMD_RE.test(rawCmd)) {
+      lastCheckCmd = rawCmd;
+    }
+    if (VCS_MILESTONE_CMD_RE.test(rawCmd)) {
+      lastVcsCmd = rawCmd;
+    }
+  }
+  if (lastCheckCmd) {
+    const cmd = summarizeVerificationCommand(lastCheckCmd);
+    const summaryRaw = `${cmd} passed (exit 0)`;
+    if (isSafeCandidate(summaryRaw, knownSecrets)) {
+      const receiptId = crypto
+        .createHash("sha256")
+        .update(`check:${turnId}:${lastCheckCmd}`)
+        .digest("hex")
+        .slice(0, 16);
+      ops.push({
+        type: "add",
+        kind: "fact",
+        topicKey: "verify:command",
+        replacesTopicKey: "verify:command",
+        value: summaryRaw,
+        source: "verified_tool",
+        sourceTurnId: turnId,
+        receiptId,
+        snapshotId: `C-${turnId}`,
+      });
+    }
+  }
+  if (lastVcsCmd) {
+    const cmd = summarizeVerificationCommand(lastVcsCmd);
+    const summaryRaw = `VCS completed: ${cmd} (exit 0)`;
+    if (isSafeCandidate(summaryRaw, knownSecrets)) {
+      const receiptId = crypto
+        .createHash("sha256")
+        .update(`vcs:${turnId}:${lastVcsCmd}`)
+        .digest("hex")
+        .slice(0, 16);
+      ops.push({
+        type: "add",
+        kind: "fact",
+        topicKey: "session:vcs",
+        replacesTopicKey: "session:vcs",
+        value: summaryRaw,
+        source: "verified_tool",
+        sourceTurnId: turnId,
+        receiptId,
+        snapshotId: `V-${turnId}`,
+      });
+    }
+  }
+  return ops;
 }
 
 /**
@@ -259,6 +404,24 @@ export function captureSessionMemoryFromTurn(
             type: "add",
             kind: "decision",
             topicKey,
+            replacesTopicKey: topicKey,
+            value: val,
+            source: "user",
+            sourceTurnId: input.turnId,
+            sourceMessageId: input.sourceMessageId,
+          });
+        }
+      }
+      const skillMatch = cleanedUser.match(EXPLICIT_SKILL_PREF_RE);
+      if (skillMatch?.[1]) {
+        const skillName = skillMatch[1].trim();
+        const val = `Active skill preference: ${skillName}`;
+        if (isSafeCandidate(val, input.knownSecrets)) {
+          ops.push({
+            type: "add",
+            kind: "decision",
+            topicKey: "session:skill",
+            replacesTopicKey: "session:skill",
             value: val,
             source: "user",
             sourceTurnId: input.turnId,
@@ -271,6 +434,22 @@ export function captureSessionMemoryFromTurn(
 
   const receiptOp = buildVerifiedReceiptOp(input.verificationEvidence, input.turnId, input.knownSecrets);
   if (receiptOp) ops.push(receiptOp);
+
+  const filesOp = buildModifiedFilesOp(
+    input.modifiedFiles,
+    current.snapshot.entries,
+    input.turnId,
+    input.knownSecrets
+  );
+  if (filesOp) ops.push(filesOp);
+
+  const cmdOps = buildExecutedCommandOps(
+    input.executedCommands,
+    Boolean(receiptOp),
+    input.turnId,
+    input.knownSecrets
+  );
+  ops.push(...cmdOps);
 
   if (ops.length === 0) {
     return { captured: false, changedCount: 0, reason: "no_candidates" };
