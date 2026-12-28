@@ -1,10 +1,10 @@
-use std::fs;
+use std::fs::{self, OpenOptions};
 use std::io::{Read, Write};
 use std::net::{SocketAddr, TcpListener, TcpStream};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::thread;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 #[cfg(target_os = "windows")]
 use std::os::windows::process::CommandExt;
@@ -197,6 +197,68 @@ pub(crate) fn pick_gateway_port() -> u16 {
     3011
 }
 
+const MAX_DESKTOP_LOG_BYTES: u64 = 2 * 1024 * 1024;
+
+pub(crate) fn open_desktop_log_stdio_pair(file_name: &str) -> (Stdio, Stdio) {
+    let home = std::env::var_os("USERPROFILE")
+        .or_else(|| std::env::var_os("HOME"))
+        .map(PathBuf::from);
+    let Some(home_dir) = home else {
+        return (Stdio::null(), Stdio::null());
+    };
+    let log_dir = home_dir.join(".bitter-ai").join("logs");
+    if fs::create_dir_all(&log_dir).is_err() {
+        return (Stdio::null(), Stdio::null());
+    }
+    let log_path = log_dir.join(file_name);
+    let truncate = fs::metadata(&log_path)
+        .map(|m| m.len() > MAX_DESKTOP_LOG_BYTES)
+        .unwrap_or(false);
+    let mut opts = OpenOptions::new();
+    opts.create(true).write(true);
+    if truncate {
+        opts.truncate(true);
+    } else {
+        opts.append(true);
+    }
+    match opts.open(&log_path) {
+        Ok(mut file) => {
+            let ts = SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .map(|d| d.as_secs())
+                .unwrap_or(0);
+            let _ = writeln!(file, "\n=== Bitter AI process start (unix={}) ===", ts);
+            let stderr_stdio = file
+                .try_clone()
+                .map(Stdio::from)
+                .unwrap_or_else(|_| Stdio::null());
+            (Stdio::from(file), stderr_stdio)
+        }
+        Err(_) => (Stdio::null(), Stdio::null()),
+    }
+}
+
+pub(crate) fn is_http_success_or_redirect(buf: &[u8]) -> bool {
+    if !buf.starts_with(b"HTTP/") {
+        return false;
+    }
+    let line = buf
+        .split(|&b| b == b'\r' || b == b'\n')
+        .next()
+        .unwrap_or(&[]);
+    let mut parts = line.split(|&b| b == b' ').filter(|p| !p.is_empty());
+    let _version = parts.next();
+    let Some(code_bytes) = parts.next() else {
+        return false;
+    };
+    if let Ok(code_str) = std::str::from_utf8(code_bytes) {
+        if let Ok(code) = code_str.parse::<u16>() {
+            return (200..=399).contains(&code);
+        }
+    }
+    false
+}
+
 pub(crate) fn is_gateway_http_ready(port: u16) -> bool {
     let addr = SocketAddr::from(([127, 0, 0, 1], port));
     if let Ok(mut stream) = TcpStream::connect_timeout(&addr, Duration::from_millis(120)) {
@@ -209,7 +271,7 @@ pub(crate) fn is_gateway_http_ready(port: u16) -> bool {
         if stream.write_all(req.as_bytes()).is_ok() {
             let mut buf = [0u8; 64];
             if let Ok(n) = stream.read(&mut buf) {
-                if n > 0 && buf.starts_with(b"HTTP/") {
+                if is_http_success_or_redirect(&buf[..n]) {
                     return true;
                 }
             }
@@ -229,9 +291,9 @@ pub(crate) fn wait_for_http_ready(port: u16, timeout: Duration) -> bool {
                 port
             );
             if stream.write_all(req.as_bytes()).is_ok() {
-                let mut buf = [0u8; 32];
+                let mut buf = [0u8; 64];
                 if let Ok(n) = stream.read(&mut buf) {
-                    if n > 0 && buf.starts_with(b"HTTP/") {
+                    if is_http_success_or_redirect(&buf[..n]) {
                         return true;
                     }
                 }

@@ -259,6 +259,17 @@ export async function executeStepTools(context: ExecuteStepToolsInput) {
     });
     if (!policyCheck.allowed) {
       toolStep.blockedCallsInStep += 1;
+      toolTurn.blockedByPolicyCount = (toolTurn.blockedByPolicyCount ?? 0) + 1;
+      toolTurn.lastPolicyBlockReason = policyCheck.reason ?? "Blocked by active user instruction.";
+      if (
+        call.name === "write_file" ||
+        call.name === "edit_file" ||
+        call.name === "delete_file" ||
+        call.name === "batch_edit_files"
+      ) {
+        toolTurn.hadEditAttempt = true;
+        toolTurn.failedEditAttempts = (toolTurn.failedEditAttempts ?? 0) + 1;
+      }
       traceRecorder.recordGuard(`instruction_blocked:${call.name}`);
       traceRecorder.recordTool({
         name: call.name,

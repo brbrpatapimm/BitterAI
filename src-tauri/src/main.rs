@@ -16,8 +16,8 @@ mod window;
 mod workspace;
 
 use process::{
-    is_gateway_http_ready, load_env_file, pick_gateway_port, pick_port, terminate_child_tree,
-    wait_for_http_ready,
+    is_gateway_http_ready, load_env_file, open_desktop_log_stdio_pair, pick_gateway_port,
+    pick_port, terminate_child_tree, wait_for_http_ready,
 };
 use resident::{
     tray_menu_items, CloseAction, ResidentLifecycle, ResidentLifecycleSnapshot,
@@ -437,6 +437,7 @@ fn main() {
                         }
                     }
 
+                    let (server_stdout, server_stderr) = open_desktop_log_stdio_pair("server.log");
                     let mut cmd = Command::new(&node_bin);
                     cmd.arg(&server_js)
                         .current_dir(&server_dir)
@@ -444,8 +445,8 @@ fn main() {
                         .env("HOSTNAME", "127.0.0.1")
                         .env("NODE_ENV", "production")
                         .env("BITTER_LOCAL_MODE", "1")
-                        .stdout(Stdio::null())
-                        .stderr(Stdio::null());
+                        .stdout(server_stdout)
+                        .stderr(server_stderr);
 
                     load_env_file(&server_dir.join(".env.local"), &mut cmd);
                     if let Ok(exe_path) = std::env::current_exe() {
@@ -479,6 +480,8 @@ fn main() {
                                 let gw_node = node_bin.clone();
                                 let gw_handle = app.handle().clone();
                                 thread::spawn(move || {
+                                    let (gw_stdout, gw_stderr) =
+                                        open_desktop_log_stdio_pair("gateway.log");
                                     let mut gw_cmd = Command::new(&gw_node);
                                     gw_cmd
                                         .arg(gw_dir.join("boot.mjs"))
@@ -486,8 +489,8 @@ fn main() {
                                         .env("PORT", gw_port.to_string())
                                         .env("HOST", "127.0.0.1")
                                         .env("NODE_ENV", "production")
-                                        .stdout(Stdio::null())
-                                        .stderr(Stdio::null());
+                                        .stdout(gw_stdout)
+                                        .stderr(gw_stderr);
 
                                     #[cfg(target_os = "windows")]
                                     {
@@ -521,7 +524,7 @@ fn main() {
                                 } else {
                                     set_splash_status(
                                         &handle,
-                                        "Local server failed to respond. Close and reopen Bitter AI.",
+                                        "Local server failed to respond. Check ~/.bitter-ai/logs/server.log.",
                                     );
                                 }
                             });

@@ -32,7 +32,7 @@ const QUESTION_RE =
   /(?:\?\s*$|^\s*(?:bolehkah|boleh\s+(?:saya|aku|kita)|gimana\s+kalau|bagaimana\s+(?:jika|kalau)|apakah\s+(?:boleh|bisa)|can\s+i|may\s+i|could\s+we|what\s+if\s+(?:we|i)|should\s+(?:we|i))\b)/i;
 
 const DOUBLE_NEGATIVE_POSITIVE_RE =
-  /\b(?:jangan\s+(?:pernah\s+)?lupa|jgn\s+lupa|do\s+not\s+forget|don't\s+forget|never\s+forget)\s+(?:untuk\s+|to\s+)?(?:edit|ubah|update|fix|perbaiki|tulis|write|buat|create|hapus|delete|cek|check|run|jalankan|test|tes)\b/i;
+  /\b(?:jangan\s+(?:pernah\s+)?lupa|jgn\s+lupa|do\s+not\s+forget|don't\s+forget|never\s+forget)(?![^.?!;\n]{0,80}\b(?:tidak|jangan|dilarang|tanpa|not\s+to|never\s+to|do\s+not|don't|never|without)\b)(?:\s+(?:[^.,;!?\n]{0,60}\s+)?(?:untuk|buat|to)\s+|\s+)(?:edit|ubah|update|fix|perbaiki|tulis|write|buat|create|hapus|delete|cek|check|run|jalankan|test|tes|pakai|gunakan|use|apply|terapkan|push|commit|review)\b/i;
 
 const INFORMAL_WORD_REPLACEMENTS: Array<{ re: RegExp; to: string }> = [
   { re: /\b(?:nggak|gak|ga|gk|nda|ndak|tak)\b/gi, to: "tidak" },
