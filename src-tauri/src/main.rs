@@ -10,6 +10,7 @@ use tauri::menu::{Menu, MenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, TrayIconEvent};
 use tauri::{Manager, RunEvent, WindowEvent};
 
+mod browser;
 mod process;
 mod resident;
 mod window;
@@ -255,10 +256,11 @@ fn main() {
             }
         })
         .on_page_load(|webview, payload| {
-            if webview.label() != "main" {
-                return;
-            }
             if payload.event() == tauri::webview::PageLoadEvent::Finished {
+                if webview.label() != "main" {
+                    browser::handle_browser_page_load(webview, payload.url());
+                    return;
+                }
                 let path = payload.url().path().to_string();
                 let handle = webview.app_handle().clone();
                 if path.starts_with("/login") {
@@ -275,6 +277,8 @@ fn main() {
         })
         .invoke_handler(tauri::generate_handler![
             open_desktop_auth,
+            browser::open_in_app_browser,
+            browser::close_in_app_browser,
             window::focus_main_window,
             window::window_minimize,
             window::window_toggle_maximize,
