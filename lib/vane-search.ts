@@ -41,7 +41,10 @@ const SPEED_SIGNAL_RE =
  */
 export function isVaneSearchPrompt(userMessage: string, hasAttachments = false): boolean {
   if (hasAttachments) return false;
-  return /^\/search(?:\s+.+)?$/i.test(userMessage.trim());
+  const uncoded = userMessage
+    .replace(/```[\s\S]*?```/g, " ")
+    .replace(/`[^`\n]+`/g, " ");
+  return /(?:^|\s)\/search(?=$|\s)/i.test(uncoded);
 }
 
 /**
@@ -51,10 +54,10 @@ export function isVaneSearchPrompt(userMessage: string, hasAttachments = false):
  */
 export function classifyVaneQuery(rawPrompt: string): VaneClassification {
   let text = rawPrompt.trim();
-  const isExplicitSearchCommand = /^\/search\b/i.test(text);
-  const isExplicitResearchCommand = /^\/research\b/i.test(text);
+  const isExplicitSearchCommand = /(?:^|\s)\/search(?=$|\s)/i.test(text);
+  const isExplicitResearchCommand = /(?:^|\s)\/research(?=$|\s)/i.test(text);
 
-  text = text.replace(/^\/(?:search|research)\s*/i, "").trim();
+  text = text.replace(/(?:^|\s)\/(?:search|research)(?=$|\s)/gi, " ").replace(/\s+/g, " ").trim();
 
   // Parse optional inline flags: --speed, --balanced, --quality, --academic, --discussions, --code, --news, --web
   let explicitMode: VaneOptimizationMode | null = null;

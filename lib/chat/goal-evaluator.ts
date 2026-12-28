@@ -101,7 +101,7 @@ function resolveContinuationAudit(
   }
   return {
     reason: "Completion sentinel not emitted yet; continuing autonomously.",
-    auditPromptReason: `Your previous segment ended without ${GOAL_COMPLETE_SENTINEL}. Audit what is actually done on disk, complete every remaining requirement, verify with tools, and only emit ${GOAL_COMPLETE_SENTINEL} once everything passes.`,
+    auditPromptReason: `Your previous segment ended without ${GOAL_COMPLETE_SENTINEL}. Do NOT repeat your previous summary or ask a menu of routine questions — execute the highest-value remaining work directly with tools, verify on disk, and only emit ${GOAL_COMPLETE_SENTINEL} once everything passes.`,
   };
 }
 

@@ -228,9 +228,16 @@ export class TurnTraceRecorder {
     for (let i = 0; i < this.tools.length; i++) {
       const t = this.tools[i];
       if (t.ok) continue;
+      const laterCalls = this.tools.slice(i + 1);
+      const sameToolRecovered = laterCalls.some(
+        (later) =>
+          later.ok &&
+          later.name === t.name &&
+          (!t.target || !later.target || later.target === t.target)
+      );
       const laterRecovered =
-        params.outcome === "success" &&
-        this.tools.slice(i + 1).some((later) => later.ok);
+        sameToolRecovered ||
+        (params.outcome === "success" && laterCalls.some((later) => later.ok));
       if (laterRecovered) recoveredErrors++;
       else unrecoveredErrors++;
     }

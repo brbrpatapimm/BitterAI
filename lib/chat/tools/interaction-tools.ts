@@ -8,7 +8,7 @@ function extractOptionText(raw: unknown): string {
   if (typeof raw === "string") return raw.trim();
   if (raw && typeof raw === "object") {
     const rec = raw as Record<string, unknown>;
-    const label = String(rec.label ?? rec.title ?? rec.text ?? rec.value ?? "").trim();
+    const label = String(rec.label ?? rec.title ?? rec.text ?? rec.option ?? rec.choice ?? rec.name ?? rec.value ?? rec.id ?? "").trim();
     const desc = String(rec.description ?? "").trim();
     if (label && desc && label.length + desc.length <= 120) {
       return `${label} — ${desc}`;
@@ -28,25 +28,44 @@ function normalizeRawOptions(raw: unknown): unknown[] {
     const parsed = parseLenientJson(cleaned);
     if (parsed.ok && Array.isArray(parsed.value)) return parsed.value;
     if (cleaned.includes("\n")) return cleaned.split(/\r?\n/).map((s) => s.replace(/^[-*\d.)\s]+/, "").trim()).filter(Boolean);
+    if (cleaned.includes("|")) return cleaned.split("|").map((s) => s.trim()).filter(Boolean);
+    if (cleaned.includes(";")) return cleaned.split(";").map((s) => s.trim()).filter(Boolean);
     if (cleaned.includes(",")) return cleaned.split(",").map((s) => s.trim()).filter(Boolean);
   }
   return [];
 }
 
 function normalizeRawQuestionList(args: Record<string, unknown>): unknown[] {
-  let rawQs: unknown = args.questions;
+  let rawQs: unknown = args.questions ?? args.items;
   if (typeof rawQs === "string") {
     const cleaned = rawQs
       .trim()
       .replace(/^```(?:json)?\s*/i, "")
       .replace(/\s*```\s*$/i, "");
     const parsed = parseLenientJson(cleaned);
-    rawQs = parsed.ok ? parsed.value : [];
+    if (parsed.ok) {
+      const val = parsed.value;
+      if (Array.isArray(val)) rawQs = val;
+      else if (val && typeof val === "object") {
+        const rec = val as Record<string, unknown>;
+        rawQs = Array.isArray(rec.questions) ? rec.questions : Array.isArray(rec.items) ? rec.items : [rec];
+      } else {
+        rawQs = [];
+      }
+    } else {
+      rawQs = [];
+    }
   }
   if (Array.isArray(rawQs) && rawQs.length > 0) return rawQs;
-  if (rawQs && typeof rawQs === "object") return [rawQs];
-  if (typeof args.question === "string" && args.question.trim()) {
-    return [args];
+  if (rawQs && typeof rawQs === "object") {
+    const rec = rawQs as Record<string, unknown>;
+    if (Array.isArray(rec.questions) && rec.questions.length > 0) return rec.questions;
+    if (Array.isArray(rec.items) && rec.items.length > 0) return rec.items;
+    return [rec];
+  }
+  const topQuestion = String(args.question ?? args.prompt ?? args.header ?? args.title ?? "").trim();
+  if (topQuestion && (args.options !== undefined || args.choices !== undefined || args.items !== undefined)) {
+    return [{ ...args, question: topQuestion }];
   }
   return [];
 }
@@ -65,8 +84,8 @@ export function handleAskUser(context: ToolExecutionContext): ToolExecutionResul
     .slice(0, 6)
     .map((q) => {
       const rec = (q && typeof q === "object" ? q : {}) as Record<string, unknown>;
-      const question = String(rec.question ?? rec.prompt ?? rec.header ?? "").trim();
-      const rawOpts = normalizeRawOptions(rec.options ?? rec.choices);
+      const question = String(rec.question ?? rec.prompt ?? rec.header ?? rec.title ?? "").trim();
+      const rawOpts = normalizeRawOptions(rec.options ?? rec.choices ?? rec.items);
       const options = rawOpts
         .map(extractOptionText)
         .filter((o) => o.length > 0 && !/^other\b/i.test(o))

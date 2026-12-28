@@ -5,6 +5,34 @@ import { cn } from "@/lib/utils";
 import type { ChatPaneProps } from "./chat-types";
 import type { ChatComposerState } from "./use-chat-composer";
 
+const INLINE_SLASH_TOKEN_RE = /(^|\s)(\/[a-zA-Z0-9_:-]+)(?=$|\s)/g;
+
+function hasInlineSlashToken(value: string): boolean {
+  INLINE_SLASH_TOKEN_RE.lastIndex = 0;
+  return INLINE_SLASH_TOKEN_RE.test(value);
+}
+
+function splitInputWithSlashPills(value: string): Array<{ text: string; isSlash: boolean }> {
+  const parts: Array<{ text: string; isSlash: boolean }> = [];
+  INLINE_SLASH_TOKEN_RE.lastIndex = 0;
+  let lastIdx = 0;
+  for (const m of value.matchAll(INLINE_SLASH_TOKEN_RE)) {
+    const matchStart = m.index ?? 0;
+    const leadWs = m[1] ?? "";
+    const token = m[2] ?? "";
+    const tokenStart = matchStart + leadWs.length;
+    if (tokenStart > lastIdx) {
+      parts.push({ text: value.slice(lastIdx, tokenStart), isSlash: false });
+    }
+    parts.push({ text: token, isSlash: true });
+    lastIdx = tokenStart + token.length;
+  }
+  if (lastIdx < value.length) {
+    parts.push({ text: value.slice(lastIdx), isSlash: false });
+  }
+  return parts;
+}
+
 export function ComposerInput({ props, draft, isEmptyStartState }: {
   props: Pick<ChatPaneProps, "onChangeExecutionMode" | "executionMode" | "isStreaming">;
   draft: ChatComposerState;
@@ -55,18 +83,26 @@ export function ComposerInput({ props, draft, isEmptyStartState }: {
   return (
     <div className="relative w-full">
       {(() => {
-        const slashMatch = /^(\/[a-zA-Z0-9_:-]+)([\s\S]*)$/.exec(input);
-        if (!slashMatch) return null;
+        if (!hasInlineSlashToken(input)) return null;
+        const segments = splitInputWithSlashPills(input);
         return (
           <div
             ref={composerMirrorRef}
             aria-hidden="true"
             className="pointer-events-none absolute inset-0 max-h-[180px] overflow-hidden px-2.5 py-1.5 text-sm leading-relaxed whitespace-pre-wrap break-words [overflow-wrap:anywhere] text-foreground"
           >
-            <span className="rounded-[4px] bg-foreground/10 text-foreground ring-1 ring-foreground/20 [box-decoration-break:clone]">
-              {slashMatch[1]}
-            </span>
-            <span>{slashMatch[2]}</span>
+            {segments.map((seg, i) =>
+              seg.isSlash ? (
+                <span
+                  key={i}
+                  className="rounded-[4px] bg-foreground/10 text-foreground ring-1 ring-foreground/20 [box-decoration-break:clone]"
+                >
+                  {seg.text}
+                </span>
+              ) : (
+                <span key={i}>{seg.text}</span>
+              )
+            )}
             {input.endsWith("\n") ? "\u200b" : ""}
           </div>
         );
@@ -133,7 +169,7 @@ export function ComposerInput({ props, draft, isEmptyStartState }: {
         className={cn(
           "relative z-10 block max-h-[180px] w-full resize-none bg-transparent px-2.5 py-1.5 text-sm leading-relaxed placeholder:text-muted-foreground",
           isEmptyStartState ? "min-h-[44px]" : "min-h-[40px]",
-          /^\/[a-zA-Z0-9_:-]+/.test(input)
+          hasInlineSlashToken(input)
             ? "text-transparent caret-foreground selection:bg-foreground/20"
             : "text-foreground"
         )}

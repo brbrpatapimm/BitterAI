@@ -31,7 +31,6 @@ import {
   stripGoalSentinels,
   type PersistedGoalState,
 } from "@/lib/chat/goal-mode";
-import { recordLocalSessionMessage } from "@/lib/local-sessions";
 import { handleGoalControlCommand } from "@/lib/chat/goal-loop";
 import {
   markGoalRunActive,
@@ -294,6 +293,7 @@ export async function runChatTurn(
           });
 
     let segmentIndex = 0;
+    let lastGoalSegmentText = "";
     while (true) {
       segmentIndex += 1;
       const roundStartedAt = new Date().toISOString();
@@ -434,22 +434,11 @@ export async function runChatTurn(
       });
       if (rawRoundOutput.trim()) {
         const cleanedRoundSummary = stripGoalSentinels(rawRoundOutput).slice(0, 4000);
+        lastGoalSegmentText = cleanedRoundSummary;
         prepared.chatMessages.push({
           role: "assistant",
           content: cleanedRoundSummary,
         });
-        if (activeConversationId) {
-          recordLocalSessionMessage({
-            conversationId: activeConversationId,
-            workspaceCwd: prepared.canUseLocalFs ? toolTurn.currentLocalCwd : undefined,
-            message: {
-              role: "assistant",
-              content: cleanedRoundSummary,
-              modelUsed: toolTurn.modelUsed,
-              toolCalls: collectedToolItems,
-            },
-          });
-        }
       }
       if (toolTurn.verification.status !== "failed") {
         toolTurn.unrecoveredTestStuckDetector = false;
@@ -459,12 +448,17 @@ export async function runChatTurn(
         role: "system",
         content: buildGoalContinuationPrompt(activeGoal, evaluation.auditPromptReason),
       });
-      // Reset sticky verification state only if verification passed or failed isn't cleared yet
+      // Reset live assistant buffer for the next autonomous segment so the final
+      // persisted reply is a single clean message without duplicated segment menus.
       if (toolTurn.assistantText.trim()) {
-        const sep = "\n\n";
-        toolTurn.assistantText = stripGoalSentinels(toolTurn.assistantText) + sep;
-        send("replace_text", { text: toolTurn.assistantText });
+        toolTurn.assistantText = "";
+        send("replace_text", { text: "" });
       }
+    }
+
+    if (!toolTurn.assistantText.trim() && lastGoalSegmentText) {
+      toolTurn.assistantText = lastGoalSegmentText;
+      send("replace_text", { text: toolTurn.assistantText });
     }
 
     // Finalize committed checklist cleanly without ever appending bogus steps:

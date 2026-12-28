@@ -244,12 +244,23 @@ export function matchAutoTriggeredSkills(
   const remainingSlots = Math.max(0, maxMatches - picked.length);
   if (remainingSlots === 0 || (cleanMsg.length < 4 && cleanCtx.length < 4)) return picked;
 
-  const explicitSlashMatch = /^\/([a-z0-9_-]{2,40})\b/i.exec(cleanMsg);
+  const installedSlugSet = new Set(dedupedEligible.map((s) => s.slug.toLowerCase()));
+  const uncodedMsg = cleanMsg
+    .replace(/```[\s\S]*?```/g, " ")
+    .replace(/`[^`\n]+`/g, " ");
+  let explicitSlashSlug: string | null = null;
+  for (const m of uncodedMsg.matchAll(/(?:^|\s)\/([a-z0-9_-]{2,40})(?=$|\s|[.,!?])/gi)) {
+    const slug = (m[1] || "").toLowerCase();
+    if (installedSlugSet.has(slug)) {
+      explicitSlashSlug = slug;
+      break;
+    }
+  }
   const ctx: MatchContext = {
     cleanMsg,
     cleanCtx,
     turnMode: options?.turnMode,
-    explicitSlashSlug: explicitSlashMatch ? explicitSlashMatch[1].toLowerCase() : null,
+    explicitSlashSlug,
     pickedSlugs,
     isCodeOrArchitecturePrompt:
       /\b(components\/|lib\/|app\/api\/|\.tsx?|\.mjs\b|\.py\b|\.rs\b|route\.ts|circular dependency|dead export|modularisasi|refactor|impact analysis|worktreeState|server-only|trace alur|preview_web)\b/i.test(userMessage) &&

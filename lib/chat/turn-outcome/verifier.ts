@@ -18,7 +18,7 @@ const RUNNER_HELP_OR_LIST_CMD_RE =
 const RUNNER_HELP_OUTPUT_RE =
   /(?:^\s*Usage:\s+|\bOptions:\s*[\r\n]+\s+--|\bDisplay\s+help\s+for\s+command\b)/im;
 const POSITIVE_TEST_EVIDENCE_RE =
-  /(?:(?:#|ℹ)\s*pass\s+[1-9]\d*|\b[1-9]\d*\s+(?:passed|passing)\b|\bPASS\s+\S|\bok\s+\d+\s+-|\bRan\s+[1-9]\d*\s+tests?[\s\S]*\bOK\b|\btest\s+result:\s*ok\.\s*[1-9]\d*\s+passed|\bok\s+\S+\s+\d|\b[✓✔]\s+\S)/i;
+  /(?:(?:^|[\r\n])\s*(?:[#ℹi]|â„¹)?\s*pass\s+[1-9]\d*\b|(?:#|ℹ|â„¹)\s*pass\s+[1-9]\d*|\b[1-9]\d*\s+(?:passed|passing)\b|\bPASS\s+\S|\bok\s+\d+\s+-|\bRan\s+[1-9]\d*\s+tests?[\s\S]*\bOK\b|\btest\s+result:\s*ok\.\s*[1-9]\d*\s+passed|\bok\s+\S+\s+\d|\b[✓✔]\s+\S)/i;
 
 const ZERO_TESTS_RE =
   /(?:\b(?:no\s+test\s+files?\s+found|no\s+tests?\s+(?:found|ran|executed)|collected\s+0\s+items|running\s+0\s+tests|0\s+tests?\s+ran|ran\s+0\s+tests|\[no\s+test\s+files\])\b|\bTests\s+0\b|\bTest\s+Files\s+0\b|(?:[#ℹi]\s*)tests\s+0\b)/i;
@@ -70,29 +70,33 @@ function readFirstInt(text: string, patterns: RegExp[]): number | null {
 
 function extractTestCounts(output: string): VerificationTestCounts {
   const passed = readFirstInt(output, [
-    /(?:#|ℹ)\s*pass\s+(\d+)/i,
+    /(?:^|[\r\n])\s*(?:[#ℹi]|â„¹)?\s*pass\s+(\d+)\b/i,
+    /(?:#|ℹ|â„¹)\s*pass\s+(\d+)/i,
     /\bTests\s+(?:[^\n]*?\b)?(\d+)\s+passed\b/i,
     /\b(\d+)\s+passed\b/i,
     /\b(\d+)\s+passing\b/i,
   ]);
   const failed = readFirstInt(output, [
-    /(?:#|ℹ)\s*fail\s+(\d+)/i,
+    /(?:^|[\r\n])\s*(?:[#ℹi]|â„¹)?\s*fail\s+(\d+)\b/i,
+    /(?:#|ℹ|â„¹)\s*fail\s+(\d+)/i,
     /\bTests\s+(?:[^\n]*?\b)?(\d+)\s+failed\b/i,
     /\b(\d+)\s+failed\b/i,
     /\b(\d+)\s+failing\b/i,
   ]);
   const skipped = readFirstInt(output, [
-    /(?:#|ℹ)\s*skipped\s+(\d+)/i,
+    /(?:^|[\r\n])\s*(?:[#ℹi]|â„¹)?\s*skipped\s+(\d+)\b/i,
+    /(?:#|ℹ|â„¹)\s*skipped\s+(\d+)/i,
     /\b(\d+)\s+(?:skipped|ignored|pending|todo)\b/i,
   ]);
-  const todo = readFirstInt(output, [/(?:#|ℹ)\s*todo\s+(\d+)/i]) ?? 0;
-  const cancelled = readFirstInt(output, [/(?:#|ℹ)\s*cancelled\s+(\d+)/i]) ?? 0;
+  const todo = readFirstInt(output, [/(?:#|ℹ|â„¹)\s*todo\s+(\d+)/i]) ?? 0;
+  const cancelled = readFirstInt(output, [/(?:#|ℹ|â„¹)\s*cancelled\s+(\d+)/i]) ?? 0;
   const effectiveSkipped =
     skipped !== null || todo > 0 || cancelled > 0
       ? (skipped ?? 0) + todo + cancelled
       : null;
   const explicitTotal = readFirstInt(output, [
-    /(?:#|ℹ)\s*tests\s+(\d+)/i,
+    /(?:^|[\r\n])\s*(?:[#ℹi]|â„¹)?\s*tests\s+(\d+)\b/i,
+    /(?:#|ℹ|â„¹)\s*tests\s+(\d+)/i,
     /\bTests\s+[^\n]*\((\d+)\)/i,
     /\bcollected\s+(\d+)\s+items?\b/i,
     /\brunning\s+(\d+)\s+tests?\b/i,

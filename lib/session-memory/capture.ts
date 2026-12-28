@@ -115,9 +115,20 @@ function isSafeCandidate(text: string, knownSecrets?: string[]): boolean {
 }
 
 function summarizeVerificationCommand(raw: string): string {
-  // Strip PowerShell exit-code guards and collapse verbose chained commands cleanly
-  // so verified_tool facts stay compact and readable without cutting mid-token.
-  const cleaned = raw
+  // Strip PowerShell directory/variable setup preambles and exit-code guards so
+  // verified_tool facts stay compact, readable, and focused on the test/build command.
+  const withoutSetup = raw
+    .split(/\r?\n|;\s*/)
+    .map((line) => line.trim())
+    .filter(
+      (line) =>
+        line &&
+        !/^\$[a-z_][a-z0-9_]*\s*=/i.test(line) &&
+        !/^(?:set-location|cd|push-location)\b/i.test(line) &&
+        !/^if\s*\(\s*\$LASTEXITCODE/i.test(line)
+    )
+    .join("; ");
+  const cleaned = (withoutSetup || raw)
     .replace(/;\s*if\s*\(\s*\$LASTEXITCODE[^)]*\)\s*\{[^}]*\}/gi, "")
     .replace(/\s+/g, " ")
     .trim();
