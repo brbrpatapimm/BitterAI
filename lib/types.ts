@@ -170,6 +170,18 @@ export interface UiReferenceOption {
   html: string;
 }
 
+export interface McpToolCallItem {
+  id: string;
+  kind: "mcp_tool";
+  serverId: string;
+  serverName: string;
+  toolName: string;
+  status: "executed" | "error";
+  durationMs?: number;
+  error?: string;
+  outputPreview?: string;
+}
+
 export interface OAuthConnectionCardItem {
   id: string;
   kind: "oauth_connection";
@@ -301,6 +313,7 @@ export type AgentToolItem =
   | FollowUpSuggestionsItem
   | UiReferenceShowcaseItem
   | OAuthConnectionCardItem
+  | McpToolCallItem
   | LiveUpdateItem
   | TurnOutcomeItem;
 

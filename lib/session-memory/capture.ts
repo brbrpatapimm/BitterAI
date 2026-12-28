@@ -28,6 +28,7 @@ export interface CaptureSessionMemoryInput {
   outcomeStatus?: "success" | "partial" | "error" | "aborted";
   verificationEvidence?: VerificationEvidence | null;
   modifiedFiles?: string[];
+  workspaceCwd?: string;
   executedCommands?: Array<{ command: string; exitCode: number }>;
   knownSecrets?: string[];
   isStillAuthorized?: () => boolean;
@@ -180,11 +181,13 @@ function buildVerifiedReceiptOp(
     .digest("hex")
     .slice(0, 16);
   const snapshotId = evidence.verifiedFingerprint || `S-${turnId}`;
+  const topicKey = normalizeTopicKey(`verify:${evidence.kind || "command"}`);
   return {
     type: "add",
     kind: "fact",
-    topicKey: normalizeTopicKey(`verify:${evidence.kind || "command"}`),
-    replacesTopicKey: normalizeTopicKey(`verify:${evidence.kind || "command"}`),
+    topicKey,
+    replacesTopicKey: topicKey,
+    ...(topicKey !== "verify:command" ? { alsoSupersedeTopicKeys: ["verify:command"] } : {}),
     value: summaryRaw,
     source: "verified_tool",
     sourceTurnId: turnId,
@@ -193,50 +196,129 @@ function buildVerifiedReceiptOp(
   };
 }
 
-function normalizeModifiedFilePath(raw: string): string {
-  return raw.trim().replace(/\\/g, "/").replace(/^\.\/+/, "");
+function normalizeModifiedFilePath(raw: string, workspaceCwd?: string): string {
+  let clean = raw.trim().replace(/\\/g, "/");
+  if (workspaceCwd) {
+    const base = workspaceCwd.trim().replace(/\\/g, "/").replace(/\/+$/, "");
+    if (base) {
+      const prefix = `${base}/`;
+      if (clean.toLowerCase().startsWith(prefix.toLowerCase())) {
+        clean = clean.slice(prefix.length);
+      }
+    }
+  }
+  return clean.replace(/^\.\/+/, "");
 }
 
-function extractExistingModifiedFiles(
-  entries: Array<{ status: string; topicKey: string; value: string }>
-): { paths: string[]; hiddenCount: number } {
-  const existing = entries.find((e) => e.status === "active" && e.topicKey === "session:files-modified");
-  if (!existing) return { paths: [], hiddenCount: 0 };
-  const colonIdx = existing.value.indexOf(":");
-  if (colonIdx < 0) return { paths: [], hiddenCount: 0 };
-  const rawList = existing.value.slice(colonIdx + 1);
+function parseModifiedFilesValue(
+  value: string,
+  workspaceCwd?: string
+): { paths: string[]; explicitTotal: number; hiddenCount: number } {
+  const colonIdx = value.indexOf(":");
+  if (colonIdx < 0) return { paths: [], explicitTotal: 0, hiddenCount: 0 };
+  const head = value.slice(0, colonIdx);
+  const countMatch = head.match(/\((\d+)\)/);
+  const rawList = value.slice(colonIdx + 1);
   const moreMatch = rawList.match(/\(\+(\d+)\s+more\)\s*$/i);
   const hiddenCount = moreMatch ? Number(moreMatch[1]) || 0 : 0;
   const paths = rawList
     .replace(/\s*\(\+\d+\s+more\)\s*$/i, "")
     .split(",")
-    .map((p) => p.trim())
+    .map((p) => normalizeModifiedFilePath(p, workspaceCwd))
     .filter(Boolean);
-  return { paths, hiddenCount };
+  const explicitTotal = countMatch ? Number(countMatch[1]) || paths.length + hiddenCount : paths.length + hiddenCount;
+  return { paths, explicitTotal, hiddenCount };
+}
+
+function extractExistingModifiedFiles(
+  entries: Array<{ status: string; topicKey: string; value: string; trackedPaths?: string[] }>,
+  workspaceCwd?: string
+): {
+  activePaths: string[];
+  allKnownPaths: Set<string>;
+  untrackedFloor: number;
+  activeRawValue: string | null;
+  hasTrackedPaths: boolean;
+} {
+  const allKnownPaths = new Set<string>();
+  let activePaths: string[] = [];
+  let activeRawValue: string | null = null;
+  let maxLegacyExplicitTotal = 0;
+  let hasTrackedPaths = false;
+
+  for (const entry of entries) {
+    if (entry.topicKey !== "session:files-modified") continue;
+    const parsed = parseModifiedFilesValue(entry.value, workspaceCwd);
+    if (Array.isArray(entry.trackedPaths) && entry.trackedPaths.length > 0) {
+      hasTrackedPaths = true;
+      for (const tp of entry.trackedPaths) {
+        const norm = normalizeModifiedFilePath(String(tp ?? ""), workspaceCwd);
+        if (norm) allKnownPaths.add(norm);
+      }
+    } else {
+      for (const p of parsed.paths) allKnownPaths.add(p);
+      if (parsed.explicitTotal > maxLegacyExplicitTotal) {
+        maxLegacyExplicitTotal = parsed.explicitTotal;
+      }
+    }
+    if (entry.status === "active") {
+      activePaths =
+        Array.isArray(entry.trackedPaths) && entry.trackedPaths.length > 0
+          ? entry.trackedPaths
+              .map((tp) => normalizeModifiedFilePath(String(tp ?? ""), workspaceCwd))
+              .filter(Boolean)
+          : parsed.paths;
+      activeRawValue = entry.value;
+    }
+  }
+
+  // Only apply legacy floor when no exact `trackedPaths` list exists on the entry
+  const untrackedFloor = hasTrackedPaths
+    ? 0
+    : Math.max(0, maxLegacyExplicitTotal - allKnownPaths.size);
+  return { activePaths, allKnownPaths, untrackedFloor, activeRawValue, hasTrackedPaths };
 }
 
 function buildModifiedFilesOp(
   modifiedFiles: string[] | undefined,
-  existingEntries: Array<{ status: string; topicKey: string; value: string }>,
+  existingEntries: Array<{ status: string; topicKey: string; value: string; trackedPaths?: string[] }>,
   turnId: string,
-  knownSecrets?: string[]
+  knownSecrets?: string[],
+  workspaceCwd?: string
 ): SessionMemoryMutationOp | null {
   if (!Array.isArray(modifiedFiles) || modifiedFiles.length === 0) return null;
-  const prev = extractExistingModifiedFiles(existingEntries);
-  const prevSet = new Set(prev.paths);
+  const prev = extractExistingModifiedFiles(existingEntries, workspaceCwd);
   const newest: string[] = [];
-  let addedAny = false;
+  let addedTrulyNew = false;
+  let needsPathNormalization = false;
   for (const raw of modifiedFiles) {
-    const clean = normalizeModifiedFilePath(String(raw ?? ""));
+    const clean = normalizeModifiedFilePath(String(raw ?? ""), workspaceCwd);
     if (!clean || clean.length > 140) continue;
-    if (!prevSet.has(clean)) addedAny = true;
+    if (
+      containsKnownSecret(clean, knownSecrets) ||
+      !scanMemorySafety(clean).safe ||
+      sanitizeMemoryText(clean).redacted
+    ) {
+      continue;
+    }
+    if (!prev.allKnownPaths.has(clean)) addedTrulyNew = true;
     if (!newest.includes(clean)) newest.push(clean);
   }
-  const ordered = [...newest, ...prev.paths.filter((p) => !newest.includes(p))];
-  if (
-    ordered.length === 0 ||
-    (!addedAny && existingEntries.some((e) => e.status === "active" && e.topicKey === "session:files-modified"))
-  ) {
+  if (prev.activeRawValue && workspaceCwd) {
+    const baseNorm = workspaceCwd.trim().replace(/\\/g, "/").replace(/\/+$/, "").toLowerCase();
+    if (baseNorm && prev.activeRawValue.replace(/\\/g, "/").toLowerCase().includes(`${baseNorm}/`)) {
+      needsPathNormalization = true;
+    }
+  }
+  const ordered = [
+    ...newest,
+    ...prev.activePaths.filter((p) => !newest.includes(p)),
+    ...Array.from(prev.allKnownPaths).filter((p) => !newest.includes(p) && !prev.activePaths.includes(p)),
+  ];
+  const hasActive = existingEntries.some(
+    (e) => e.status === "active" && e.topicKey === "session:files-modified"
+  );
+  if (ordered.length === 0 || (!addedTrulyNew && !needsPathNormalization && hasActive)) {
     return null;
   }
   const shown: string[] = [];
@@ -247,7 +329,9 @@ function buildModifiedFilesOp(
     shown.push(p);
     charBudget -= extra;
   }
-  const totalCount = ordered.length + prev.hiddenCount;
+  const trackedPaths = ordered.slice(0, 200);
+  const uniqueKnownCount = ordered.length;
+  const totalCount = uniqueKnownCount + prev.untrackedFloor;
   const remaining = Math.max(0, totalCount - shown.length);
   const suffix = remaining > 0 ? ` (+${remaining} more)` : "";
   const summaryRaw = `Modified files (${totalCount}): ${shown.join(", ")}${suffix}`;
@@ -267,6 +351,7 @@ function buildModifiedFilesOp(
     sourceTurnId: turnId,
     receiptId,
     snapshotId: `F-${turnId}`,
+    trackedPaths,
   };
 }
 
@@ -459,7 +544,8 @@ export function captureSessionMemoryFromTurn(
     input.modifiedFiles,
     current.snapshot.entries,
     input.turnId,
-    input.knownSecrets
+    input.knownSecrets,
+    input.workspaceCwd
   );
   if (filesOp) ops.push(filesOp);
 

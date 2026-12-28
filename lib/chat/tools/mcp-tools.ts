@@ -13,8 +13,9 @@ import {
   validateOAuthUrl,
 } from "@/lib/oauth";
 import { parseLenientJson } from "@/lib/stream-guard/xml-parser";
+import { redactSecrets } from "@/lib/secret-mask";
 import { resolveLazyMcpToolSchemas } from "@/lib/token-optimizer";
-import type { OAuthConnectionCardItem } from "@/lib/types";
+import type { McpToolCallItem, OAuthConnectionCardItem } from "@/lib/types";
 
 import type { ToolExecutionContext, ToolExecutionResult } from "./context";
 
@@ -328,6 +329,7 @@ export async function handleMcpTool(
     "args" | "call" | "chatMessages" | "mcpBindingMap" | "preExecutedMcp" | "send"
   > & {
     collectedToolItems?: ToolExecutionContext["collectedToolItems"];
+    knownSecrets?: ToolExecutionContext["knownSecrets"];
   },
 ): Promise<ToolExecutionResult> {
   const {
@@ -338,6 +340,7 @@ export async function handleMcpTool(
     send,
     chatMessages,
     collectedToolItems,
+    knownSecrets,
    } = context;
   const binding = mcpBindingMap.get(call.name)!;
   const checked = normalizeAndValidateMcpArgs(
@@ -346,9 +349,22 @@ export async function handleMcpTool(
     binding.tool.inputSchema as Record<string, unknown> | undefined
   );
   if (checked.error) {
+    const safeError = redactSecrets(checked.error, knownSecrets).slice(0, 240);
+    const errItem: McpToolCallItem = {
+      id: call.id || `mcp_${randomUUID().slice(0, 8)}`,
+      kind: "mcp_tool",
+      serverId: binding.server.id,
+      serverName: binding.server.name,
+      toolName: binding.tool.name,
+      status: "error",
+      error: safeError,
+    };
+    collectedToolItems?.push(errItem);
     send("tool_call", {
+      id: errItem.id,
       name: "mcp_tool",
       path: `${binding.server.name} / ${binding.tool.name}`,
+      status: "error",
     });
     chatMessages.push({
       role: "tool",
@@ -361,6 +377,8 @@ export async function handleMcpTool(
     });
     return;
   }
+  const startedAt = Date.now();
+  const wasPreExecuted = preExecutedMcp.has(call.id);
   const mcpRes =
     preExecutedMcp.get(call.id) ??
     (await callMcpServerTool(
@@ -369,9 +387,30 @@ export async function handleMcpTool(
       checked.args,
       binding.tool.inputSchema
     ));
+  const durationMs = wasPreExecuted ? undefined : Math.max(0, Date.now() - startedAt);
+  const rawPreview = typeof mcpRes.output === "string"
+    ? redactSecrets(mcpRes.output, knownSecrets).replace(/\s+/g, " ").trim().slice(0, 300)
+    : "";
+  const safeErr = !mcpRes.ok
+    ? redactSecrets(mcpRes.error || "MCP tool execution failed", knownSecrets).slice(0, 240)
+    : undefined;
+  const mcpItem: McpToolCallItem = {
+    id: call.id || `mcp_${randomUUID().slice(0, 8)}`,
+    kind: "mcp_tool",
+    serverId: binding.server.id,
+    serverName: binding.server.name,
+    toolName: binding.tool.name,
+    status: mcpRes.ok ? "executed" : "error",
+    ...(durationMs !== undefined ? { durationMs } : {}),
+    ...(safeErr ? { error: safeErr } : {}),
+    ...(rawPreview ? { outputPreview: rawPreview } : {}),
+  };
+  collectedToolItems?.push(mcpItem);
   send("tool_call", {
+    id: mcpItem.id,
     name: "mcp_tool",
     path: `${binding.server.name} / ${binding.tool.name}`,
+    status: mcpRes.ok ? "done" : "error",
   });
 
   if (!mcpRes.ok && mcpRes.needsOAuth && binding.server.url) {

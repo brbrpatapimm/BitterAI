@@ -102,6 +102,7 @@ export function LiveAssistantMessage({ props, scroll, markdownComponents }: {
         item.kind === "follow_up_chips" ||
         item.kind === "ui_references" ||
         item.kind === "oauth_connection" ||
+        item.kind === "mcp_tool" ||
         item.kind === "live_update" ||
         item.kind === "turn_outcome"
       )

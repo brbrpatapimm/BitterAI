@@ -12,6 +12,7 @@ import { executeLocalShellCommand } from "@/lib/local-fs";
 import { formatTestFailureDigestBlock, parseTestFailureDigest } from "@/lib/swe-diagnostics";
 import { inspectTurnPatchEvidence } from "@/lib/chat/turn-diff";
 import { computeVerificationStepLists, parseVerificationOutput } from "@/lib/chat/turn-outcome/verifier";
+import { analyzeShellMutationVsVerification } from "@/lib/chat/turn-outcome/persist-helper";
 import { extractTerminalEvidence } from "@/lib/terminal-evidence";
 import type { CommandRequest } from "@/lib/types";
 
@@ -171,7 +172,20 @@ export async function handleRunCommand(context: ToolExecutionContext): Promise<T
       let tournamentEscalationHint: string | undefined;
       let testDigestBlock: string | undefined;
       let stuckDirective: string | undefined;
-      if (isVerifyOrTestCmd) {
+      const shellOrder = analyzeShellMutationVsVerification(command);
+      if (exitCode === 0 && shellOrder.hasMutation && shellOrder.mutationAfterVerify) {
+        if (toolTurn.verification.status === "passed") {
+          toolTurn.verification = { status: "pending" };
+        }
+        if (toolTurn.verificationEvidence && toolTurn.verificationEvidence.status === "passed") {
+          toolTurn.verificationEvidence = {
+            ...toolTurn.verificationEvidence,
+            stale: true,
+            reason: "Files changed via shell command after verification.",
+          };
+        }
+      }
+      if (isVerifyOrTestCmd && !(exitCode === 0 && shellOrder.hasMutation && shellOrder.mutationAfterVerify)) {
         const parsedDigest = parseTestFailureDigest(
           safeCommand,
           safeOutput,

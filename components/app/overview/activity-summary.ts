@@ -187,7 +187,7 @@ export function buildAgentActivitySummary(
     headline = input.streamingStatus || "Working on your request...";
   } else if (currentTurnOutcome) {
     status = currentTurnOutcome.status;
-    statusLabel = formatOutcomeStatusLabel(currentTurnOutcome.status);
+    statusLabel = formatOutcomeStatusLabel(currentTurnOutcome.status, currentTurnOutcome.pauseReason);
     headline = currentTurnOutcome.summary || statusLabel;
   } else if (lastAssistant) {
     status = appliedFiles > 0 ? "completed_unverified" : "idle";
@@ -220,6 +220,8 @@ export function buildAgentActivitySummary(
     tokenUsageLabel,
     costLabel: "Unavailable",
     durationLabel: formatDuration(input.latestDurationMs),
-    hasConflict: status === "blocked" || status === "partial",
+    hasConflict:
+      (status === "blocked" && currentTurnOutcome?.pauseReason !== "awaiting_approval") ||
+      status === "partial",
   };
 }
