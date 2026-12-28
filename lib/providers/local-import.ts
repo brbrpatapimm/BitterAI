@@ -177,21 +177,30 @@ async function importGeminiCliCredentials(baseDataDir?: string): Promise<LocalIm
           baseUrl: geminiMeta.baseUrl!,
           apiKey: secret,
         }).catch(() => ({ ok: false, models: [] as string[] }));
-        const modelsList =
-          fetched.models.length > 0 ? fetched.models : [...geminiMeta.curatedModels];
-        savePresetProviderConfig(
-          {
-            id: "gemini",
-            apiKey: secret,
-            baseUrl: geminiMeta.baseUrl!,
-            protocol: "openai",
-            enabled: true,
-            selectedModels: modelsList,
-            lastFetchedModels: modelsList,
-          },
-          baseDataDir
-        );
-        importedCount = 1;
+        // Do NOT save an incompatible Cloud Code / CLI OAuth token as an AI Studio API key.
+        if (fetched.ok && fetched.models.length > 0) {
+          savePresetProviderConfig(
+            {
+              id: "gemini",
+              apiKey: secret,
+              baseUrl: geminiMeta.baseUrl!,
+              protocol: "openai",
+              enabled: true,
+              selectedModels: fetched.models,
+              lastFetchedModels: fetched.models,
+            },
+            baseDataDir
+          );
+          importedCount = 1;
+        } else {
+          return {
+            ok: false,
+            importedCount: 0,
+            message:
+              "Gemini CLI OAuth token is not valid for the AI Studio API. Sign in via Antigravity CLI or add a Google AI Studio API key.",
+            hub: listProvidersHubStatus(baseDataDir),
+          };
+        }
       }
     } catch {
       // Ignore malformed credentials

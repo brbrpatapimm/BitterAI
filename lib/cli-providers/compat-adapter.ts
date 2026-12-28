@@ -40,7 +40,7 @@ export function createCliProviderOpenAIClient(options: CliCompatOptions): OpenAI
           sessionMeta,
         });
       }
-      const prompt = formatMessagesToPrompt(messages, tools, 24_000);
+      const prompt = formatMessagesToPrompt(messages, tools, 64_000);
       return streamCliChunks(
         options.kind,
         model,
@@ -63,7 +63,7 @@ export function createCliProviderOpenAIClient(options: CliCompatOptions): OpenAI
       : await runCliText(
           options.kind,
           model,
-          formatMessagesToPrompt(messages, tools, 24_000),
+          formatMessagesToPrompt(messages, tools, 64_000),
           options.extraEnv,
           reqOptions?.signal
         );

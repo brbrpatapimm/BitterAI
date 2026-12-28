@@ -5,6 +5,7 @@ import { buildTurnPromptBlocks } from "@/lib/chat/turn-prompt-blocks";
 import { prepareTurnCatalog } from "@/lib/chat/turn-tool-catalog";
 import { loadTurnContextBlocks } from "@/lib/chat/turn-context-blocks";
 import { resolveTurnModels } from "@/lib/chat/model-candidate-router";
+import { refreshCopilotApiTokenIfNeeded, refreshGoogleOAuthTokenIfNeeded } from "@/lib/providers-hub";
 import { collectTurnContext } from "@/lib/chat/turn-context";
 import { prepareChatConversation } from "@/lib/chat/turn-conversation";
 import { loadChatWorkspace } from "@/lib/chat/turn-lookup";
@@ -25,6 +26,13 @@ export async function prepareChatTurn(auth: AuthContext, data: ChatRequestPayloa
   const context = collectTurnContext(common);
   const model = resolveTurnModels({ ...common, ...context });
   if (model instanceof Response) return model;
+
+  const primaryModelId = model.modelChain[0] ?? "";
+  if (/^custom-hub-copilot::/i.test(primaryModelId)) {
+    await refreshCopilotApiTokenIfNeeded().catch(() => false);
+  } else if (/^gemini::/i.test(primaryModelId)) {
+    await refreshGoogleOAuthTokenIfNeeded().catch(() => false);
+  }
 
   const setup = { ...common, ...context, ...model };
   const contextBlocks = loadTurnContextBlocks({ ...setup, ownerId: auth.userId });

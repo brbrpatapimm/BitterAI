@@ -110,10 +110,16 @@ function resolveProviderConnectionContext(params: {
     baseDataDir,
   });
 
+  const ROUTABLE_LOCAL_CLI_IDS = new Set(["gemini", "chatgpt", "claude"]);
+  const isRoutableLocalCli = ROUTABLE_LOCAL_CLI_IDS.has(entry.id);
   const isOpenCodeConnected =
-    entry.id === "opencode" && !isDisconnectedLocal && (cliInstalled || hasOpenCodeAuth);
+    entry.id === "opencode" && !isDisconnectedLocal && hasOpenCodeAuth;
   const connected =
-    hasSavedKey || hasOAuth || agySessionActive || localSession || isOpenCodeConnected;
+    hasSavedKey ||
+    hasOAuth ||
+    agySessionActive ||
+    (isRoutableLocalCli && localSession) ||
+    isOpenCodeConnected;
 
   return {
     savedGateway,

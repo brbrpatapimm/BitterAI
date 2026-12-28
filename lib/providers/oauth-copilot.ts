@@ -1,6 +1,6 @@
 import "server-only";
 
-import { saveCustomCloudProviderConfig } from "@/lib/cloud-providers";
+import { listCloudProviderConfigs, saveCustomCloudProviderConfig } from "@/lib/cloud-providers";
 import { HUB_BY_ID } from "./catalog";
 import { listProvidersHubStatus } from "./status";
 import { readHubStore, writeHubStore } from "./store";
@@ -236,6 +236,15 @@ export async function refreshCopilotApiTokenIfNeeded(baseDataDir?: string): Prom
   writeHubStore(store, baseDataDir);
 
   const copilotEntry = HUB_BY_ID.get("copilot")!;
+  const existingCfg = listCloudProviderConfigs(baseDataDir).find((c) => c.id === "custom-hub-copilot");
+  const preservedSelected =
+    existingCfg?.selectedModels && existingCfg.selectedModels.length > 0
+      ? existingCfg.selectedModels
+      : [...copilotEntry.curatedModels];
+  const preservedFetched =
+    existingCfg?.lastFetchedModels && existingCfg.lastFetchedModels.length > 0
+      ? existingCfg.lastFetchedModels
+      : [...copilotEntry.curatedModels];
   saveCustomCloudProviderConfig(
     {
       id: "custom-hub-copilot",
@@ -244,7 +253,10 @@ export async function refreshCopilotApiTokenIfNeeded(baseDataDir?: string): Prom
       baseUrl: exchanged.baseUrl,
       apiKey: exchanged.token,
       enabled: true,
-      manualModels: [...copilotEntry.curatedModels],
+      manualModels: existingCfg?.manualModels?.length ? existingCfg.manualModels : [...copilotEntry.curatedModels],
+      selectedModels: preservedSelected,
+      lastFetchedModels: preservedFetched,
+      includeInAutoPool: existingCfg?.includeInAutoPool ?? false,
       customHeaders: {
         "Editor-Version": "vscode/1.99.0",
         "Copilot-Integration-Id": "vscode-chat",

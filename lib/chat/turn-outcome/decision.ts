@@ -74,7 +74,12 @@ export function classifyTurnTaskKind(input: {
   const msg = (input.message || "").trim();
   if (PLAN_OR_NO_WRITE_RE.test(msg)) return "plan";
   if (VERIFY_ONLY_RE.test(msg)) return "verify";
-  const msgForEditIntent = msg.replace(/\bjson\s+patch\b/gi, "");
+  const msgForEditIntent = msg
+    .replace(/\bjson\s+patch\b/gi, "")
+    .replace(
+      /\b(?:buatkan|bikin(?:kan)?|make|create|write|give\s+me)\s+(?:a\s+|an\s+|the\s+|saya\s+|aku\s+|kita\s+)?(?:list|daftar|ringkasan|summary|tabel|table|rangkuman|opsi|options|saran|suggestions|rekomendasi|recommendations|analisa|analisis|analysis|perbandingan|comparison)(?:\s+nya|\s+saja|\s+dulu)?\b(?![^.?!\n]*\.[a-z0-9]{1,8}\b)/gi,
+      ""
+    );
   if (EDIT_REQUEST_RE.test(msgForEditIntent) && !QUESTION_LEAD_RE.test(msg)) return "edit";
   if (input.hadVerification && !msg) return "verify";
   return ANALYSIS_RE.test(msg) ? "analysis" : "question";

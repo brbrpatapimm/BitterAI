@@ -161,6 +161,19 @@ export function isInformalProhibitionClause(clause: string): boolean {
     return false;
   }
 
+  // Exclude deictic rejection of a chat option/output (e.g. "jangan yang ini deh", "not this one")
+  // when no concrete file path or edit/push/deploy verb is present.
+  const hasFileOrMutationVerb =
+    /\b(?:edit|ubah|sentuh|touch|modify|tulis|write|overwrite|hapus|delete|push|deploy|publish|install|instal)\b/i.test(norm) ||
+    /\.[a-z0-9]{1,8}\b/i.test(norm) ||
+    /[\\/]/.test(norm);
+  if (
+    !hasFileOrMutationVerb &&
+    /\b(?:jangan|bukan|not)\s+(?:yang\s+(?:ini|itu|tadi)|this\s+one|that\s+one)\b/i.test(norm)
+  ) {
+    return false;
+  }
+
   return (
     /\b(?:do\s+not|don't|never|jangan|dilarang|must\s+not|forbidden)\b/i.test(norm) ||
     /\btidak\s+(?:usah|perlu|boleh)\s+(?:di)?(?:edit|ubah|sentuh|touch|modify|tulis|write|coding|ganti|hapus|delete|push|deploy|overwrite)\b/i.test(norm) ||
