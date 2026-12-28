@@ -47,7 +47,7 @@ function resolveCliProviderClient(modelId: string): ResolvedModelClient | null {
     providerId: kind,
     providerName,
     apiKey: "",
-    maxConcurrency: kind === "antigravity" ? 5 : 3,
+    maxConcurrency: kind === "antigravity" || kind === "codex-cli" ? 5 : 1,
     providerTier: "local",
   };
 }

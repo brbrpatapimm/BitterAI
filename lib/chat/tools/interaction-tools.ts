@@ -18,6 +18,21 @@ function extractOptionText(raw: unknown): string {
   return String(raw ?? "").trim();
 }
 
+function normalizeRawOptions(raw: unknown): unknown[] {
+  if (Array.isArray(raw)) return raw;
+  if (typeof raw === "string") {
+    const cleaned = raw
+      .trim()
+      .replace(/^```(?:json)?\s*/i, "")
+      .replace(/\s*```\s*$/i, "");
+    const parsed = parseLenientJson(cleaned);
+    if (parsed.ok && Array.isArray(parsed.value)) return parsed.value;
+    if (cleaned.includes("\n")) return cleaned.split(/\r?\n/).map((s) => s.replace(/^[-*\d.)\s]+/, "").trim()).filter(Boolean);
+    if (cleaned.includes(",")) return cleaned.split(",").map((s) => s.trim()).filter(Boolean);
+  }
+  return [];
+}
+
 function normalizeRawQuestionList(args: Record<string, unknown>): unknown[] {
   let rawQs: unknown = args.questions;
   if (typeof rawQs === "string") {
@@ -29,6 +44,7 @@ function normalizeRawQuestionList(args: Record<string, unknown>): unknown[] {
     rawQs = parsed.ok ? parsed.value : [];
   }
   if (Array.isArray(rawQs) && rawQs.length > 0) return rawQs;
+  if (rawQs && typeof rawQs === "object") return [rawQs];
   if (typeof args.question === "string" && args.question.trim()) {
     return [args];
   }
@@ -50,11 +66,7 @@ export function handleAskUser(context: ToolExecutionContext): ToolExecutionResul
     .map((q) => {
       const rec = (q && typeof q === "object" ? q : {}) as Record<string, unknown>;
       const question = String(rec.question ?? rec.prompt ?? rec.header ?? "").trim();
-      const rawOpts = Array.isArray(rec.options)
-        ? rec.options
-        : Array.isArray(rec.choices)
-          ? rec.choices
-          : [];
+      const rawOpts = normalizeRawOptions(rec.options ?? rec.choices);
       const options = rawOpts
         .map(extractOptionText)
         .filter((o) => o.length > 0 && !/^other\b/i.test(o))
@@ -75,8 +87,10 @@ export function handleAskUser(context: ToolExecutionContext): ToolExecutionResul
     if (existingIdx >= 0) collectedToolItems[existingIdx] = qItem;
     else collectedToolItems.push(qItem);
     send("tool_call", {
+      id: call.id,
       name: "ask_user",
       path: normalizedQs[0].question.slice(0, 52),
+      status: "done",
     });
     send("ask_user", qItem);
     toolStep.emittedInteractiveAskUser = true;

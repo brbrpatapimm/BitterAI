@@ -83,8 +83,10 @@ export function createTurnPresentation({
       sourceLabel: autoSkill.sourceLabel,
     });
     send("tool_call", {
+      id: `auto_skill_${autoSkill.slug}`,
       name: "read_skill",
       path: `Auto: ${autoSkill.name}`,
+      status: "done",
     });
   }
   syncSkillsUsed();

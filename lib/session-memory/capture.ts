@@ -61,6 +61,9 @@ const CORRECTION_INTENT_RE =
 const DECISION_INTENT_RE =
   /(?:^|[.!?\n]\s*)(?:(?:untuk\s+sesi\s+ini\s+)?ingat(?:\s+untuk\s+sesi\s+ini)?(?:\s+keputusan(?:\s+kita)?|\s+bahwa)?\s*[:,-]?|keputusan\s+(?:kita|sesi(?:\s+ini)?)\s*[:,-]?|(?:for\s+this\s+session\s+)?remember(?:\s+for\s+this\s+session)?(?:\s+that|\s+the\s+decision)?\s*[:,-]?|our\s+decision(?:\s+for\s+this\s+session)?\s*(?:is|:))\s+(.+)/i;
 
+const EXPLICIT_STYLE_PREF_RE =
+  /\b(english\s+only|bahasa\s+inggris\s+(?:saja|only)|indonesian\s+only|bahasa\s+indonesia\s+(?:saja|only)|no\s+ai\s+slop|tanpa\s+ai\s+slop)\b/i;
+
 const AMBIGUOUS_VALUE_RE = /^(?:itu|ini|tadi|that|this|it|maybe|mungkin|nanti|later)$/i;
 
 /**
@@ -111,6 +114,20 @@ function isSafeCandidate(text: string, knownSecrets?: string[]): boolean {
   return true;
 }
 
+function summarizeVerificationCommand(raw: string): string {
+  // Strip PowerShell exit-code guards and collapse verbose chained commands cleanly
+  // so verified_tool facts stay compact and readable without cutting mid-token.
+  const cleaned = raw
+    .replace(/;\s*if\s*\(\s*\$LASTEXITCODE[^)]*\)\s*\{[^}]*\}/gi, "")
+    .replace(/\s+/g, " ")
+    .trim();
+  const maxLen = 140;
+  if (cleaned.length <= maxLen) return cleaned;
+  const cut = cleaned.slice(0, maxLen);
+  const lastSpace = cut.lastIndexOf(" ");
+  return `${(lastSpace > 60 ? cut.slice(0, lastSpace) : cut).trimEnd()}...`;
+}
+
 function buildVerifiedReceiptOp(
   evidence: VerificationEvidence | null | undefined,
   turnId: string,
@@ -128,13 +145,14 @@ function buildVerifiedReceiptOp(
     return null;
   }
   // Require real test execution signal, never empty/no-test/skipped prose.
-  const cmd = (evidence.command || evidence.kind || "").trim();
-  if (!cmd) return null;
+  const rawCmd = (evidence.command || evidence.kind || "").trim();
+  if (!rawCmd) return null;
+  const cmd = summarizeVerificationCommand(rawCmd);
   const summaryRaw = `${cmd} passed (exit 0)`;
   if (!isSafeCandidate(summaryRaw, knownSecrets)) return null;
   const receiptId = crypto
     .createHash("sha256")
-    .update(`${turnId}:${cmd}:${evidence.exitCode ?? 0}:${evidence.runId ?? ""}:${evidence.ranAt ?? ""}`)
+    .update(`${turnId}:${rawCmd}:${evidence.exitCode ?? 0}:${evidence.runId ?? ""}:${evidence.ranAt ?? ""}`)
     .digest("hex")
     .slice(0, 16);
   const snapshotId = evidence.verifiedFingerprint || `S-${turnId}`;
@@ -215,6 +233,27 @@ export function captureSessionMemoryFromTurn(
           sourceTurnId: input.turnId,
           sourceMessageId: input.sourceMessageId,
         });
+      }
+    } else {
+      const styleMatch = cleanedUser.match(EXPLICIT_STYLE_PREF_RE);
+      if (styleMatch?.[1]) {
+        const label = styleMatch[1].trim();
+        const topicKey = /english|inggris|indonesia/i.test(label) ? "output-language" : "writing-style";
+        const val =
+          topicKey === "output-language"
+            ? `Language preference: ${label}`
+            : `Writing style preference: ${label}`;
+        if (isSafeCandidate(val, input.knownSecrets)) {
+          ops.push({
+            type: "add",
+            kind: "decision",
+            topicKey,
+            value: val,
+            source: "user",
+            sourceTurnId: input.turnId,
+            sourceMessageId: input.sourceMessageId,
+          });
+        }
       }
     }
   }

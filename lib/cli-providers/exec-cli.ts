@@ -128,6 +128,7 @@ export async function* streamCliChunks(
   };
 
   const onAbort = () => {
+    if (idleWatchdog) clearTimeout(idleWatchdog);
     try {
       child.kill();
     } catch {
@@ -137,6 +138,22 @@ export async function* streamCliChunks(
     done = true;
     notify();
   };
+  let idleWatchdog: ReturnType<typeof setTimeout> | null = null;
+  const armIdleWatchdog = (ms: number) => {
+    if (idleWatchdog) clearTimeout(idleWatchdog);
+    idleWatchdog = setTimeout(() => {
+      if (done) return;
+      try {
+        child.kill();
+      } catch {
+        // Ignore
+      }
+      spawnedErr = new Error(`${kind} timed out after ${Math.round(ms / 1000)}s without output`);
+      done = true;
+      notify();
+    }, ms);
+  };
+  armIdleWatchdog(95_000);
   if (signal) {
     if (signal.aborted) onAbort();
     else signal.addEventListener("abort", onAbort, { once: true });
@@ -146,14 +163,19 @@ export async function* streamCliChunks(
     const ev = extractStreamEvent(kind, line);
     if (!ev) return;
     if (ev.delta) {
+      armIdleWatchdog(75_000);
       queue.push(ev.delta);
       notify();
     }
-    if (ev.finalResponse) fallbackFinal = ev.finalResponse;
+    if (ev.finalResponse) {
+      armIdleWatchdog(75_000);
+      fallbackFinal = ev.finalResponse;
+    }
     if (ev.error) streamError = ev.error;
   };
 
   child.stdout?.on("data", (chunk: Buffer) => {
+    armIdleWatchdog(75_000);
     const str = chunk.toString("utf8");
     if (jsonMode) {
       stdoutBuf += str;
@@ -211,6 +233,7 @@ export async function* streamCliChunks(
 
     yield makeFinishChunk(meta, "stop");
   } finally {
+    if (idleWatchdog) clearTimeout(idleWatchdog);
     signal?.removeEventListener("abort", onAbort);
   }
 }

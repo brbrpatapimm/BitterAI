@@ -1,4 +1,4 @@
-import { afterAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import crypto from "node:crypto";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -22,8 +22,14 @@ import { reflectAndLearnFromTurn } from "@/lib/self-learning";
 import { learnFromChatTurn } from "@/lib/chat/turn-learning";
 
 const rootDir = mkdtempSync(join(tmpdir(), "bitter-ad14-lifecycle-"));
+const prevDataDir = process.env.BITTER_DATA_DIR;
+beforeAll(() => {
+  process.env.BITTER_DATA_DIR = rootDir;
+});
 afterAll(() => {
   closeMemoryIndexDb();
+  if (prevDataDir === undefined) delete process.env.BITTER_DATA_DIR;
+  else process.env.BITTER_DATA_DIR = prevDataDir;
   try {
     rmSync(rootDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
   } catch {
