@@ -16,6 +16,13 @@ import {
 } from "./goal-types";
 
 const GOAL_PREFIX_RE = /^\s*\/goal\b(?:\s+([\s\S]*))?$/i;
+const INLINE_GOAL_RE = /(^|\s)\/goal(?=$|\s)/i;
+
+function maskCodeSpans(raw: string): string {
+  return raw
+    .replace(/```[\s\S]*?```/g, (m) => " ".repeat(m.length))
+    .replace(/`[^`\n]+`/g, (m) => " ".repeat(m.length));
+}
 
 const SUBCOMMAND_ACTIONS = new Map<string, GoalAction>([
   ["status", "status"],
@@ -111,7 +118,34 @@ function parseLeadingFlags(rest: string): {
 export function parseGoalCommand(message: string): ParsedGoalCommand {
   const rawMessage = message ?? "";
   const match = GOAL_PREFIX_RE.exec(rawMessage);
-  if (!match) {
+  if (match) {
+    const { options, remaining, hasExplicitFlags } = parseLeadingFlags((match[1] ?? "").trim());
+    const mappedAction = SUBCOMMAND_ACTIONS.get(remaining.toLowerCase());
+    if (mappedAction) {
+      return {
+        invoked: true,
+        action: mappedAction,
+        objective: "",
+        rawMessage,
+        options,
+        hasExplicitFlags,
+      };
+    }
+
+    return {
+      invoked: true,
+      action: "start",
+      objective: remaining,
+      rawMessage,
+      options,
+      hasExplicitFlags,
+    };
+  }
+
+  // Inline `/goal` anywhere in the prompt (outside fenced/inline code blocks and URLs/paths)
+  const masked = maskCodeSpans(rawMessage);
+  const inlineMatch = INLINE_GOAL_RE.exec(masked);
+  if (!inlineMatch) {
     return {
       invoked: false,
       action: "start",
@@ -122,23 +156,16 @@ export function parseGoalCommand(message: string): ParsedGoalCommand {
     };
   }
 
-  const { options, remaining, hasExplicitFlags } = parseLeadingFlags((match[1] ?? "").trim());
-  const mappedAction = SUBCOMMAND_ACTIONS.get(remaining.toLowerCase());
-  if (mappedAction) {
-    return {
-      invoked: true,
-      action: mappedAction,
-      objective: "",
-      rawMessage,
-      options,
-      hasExplicitFlags,
-    };
-  }
+  const slashIdx = inlineMatch.index + (inlineMatch[1]?.length ?? 0);
+  const before = rawMessage.slice(0, slashIdx).trim();
+  const afterRaw = rawMessage.slice(slashIdx + "/goal".length).trim();
+  const { options, remaining: afterClean, hasExplicitFlags } = parseLeadingFlags(afterRaw);
+  const combinedObjective = [before, afterClean].filter(Boolean).join("\n").trim();
 
   return {
     invoked: true,
     action: "start",
-    objective: remaining,
+    objective: combinedObjective,
     rawMessage,
     options,
     hasExplicitFlags,
@@ -165,13 +192,16 @@ export function buildGoalExecutionContract(
 
   return [
     "",
-    `<goal_execution_contract max_steps="${stepsPerRound}" round="${round}" max_rounds="${roundsLabel}">`,
+    "<goal_execution_contract max_steps=\"" + stepsPerRound + "\" round=\"" + round + "\" max_rounds=\"" + roundsLabel + "\">",
     goalLine,
+    "- The user invoked `/goal` explicitly requesting immediate autonomous end-to-end execution. Start executing with tools right away.",
     "- Work autonomously end-to-end until the objective is completely implemented, verified, and free of regressions.",
+    "- NEVER pause to offer a numbered menu of choices or ask routine 'what should I do next?' questions when a sensible non-destructive action can be inferred from the conversation and repository context.",
+    "- If the user passed a file, archive (`.zip`), path, or artifact under `/goal` without extra prose, inspect it immediately, infer the highest-value sensible action from the active project/PR context (e.g., reconcile/integrate updates, run tests, commit, or open/update a PR), and execute it end-to-end.",
     "- Write at most 2-3 files per step and confirm every write_file/edit_file succeeds before referencing or claiming files exist.",
     "- Never pause mid-task to ask for routine confirmation; use checkpoints and self-recover from errors.",
     autoNote,
-    "- Stop immediately if the user cancels or if an irreversible/destructive action requires explicit approval.",
+    "- Stop immediately ONLY if the user cancels or if an irreversible/destructive action (e.g., deleting production data or force-pushing) genuinely requires explicit approval.",
     `- Only conclude with ${GOAL_COMPLETE_SENTINEL} once actual tool verification passes; if the user explicitly asked to stop/cancel this goal, emit ${GOAL_CANCELLED_SENTINEL}.`,
     "- Disclose any remaining limits honestly.",
     "</goal_execution_contract>",
@@ -214,7 +244,8 @@ export function buildGoalContinuationPrompt(
     lines.push(`LATEST CHECKPOINT: ${state.lastCheckpointId}`);
   }
   lines.push(
-    "- Continue directly from current disk/tool state; do NOT restart finished work.",
+    "- Continue directly from current disk/tool state; do NOT restart finished work and do NOT repeat your previous summary or option list verbatim.",
+    "- Execute concrete tool calls now rather than pausing to ask routine next-step questions.",
     "- Keep batches small (<=3 files/step) and confirm tool success.",
     `- Only emit ${GOAL_COMPLETE_SENTINEL} once the objective is truly complete and verified.`,
     `- If the user explicitly asked to stop or cancel, emit ${GOAL_CANCELLED_SENTINEL}.`,

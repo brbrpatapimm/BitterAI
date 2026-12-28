@@ -62,12 +62,17 @@ export function resolveChatRequest({ data }: ResolveChatRequestInput) {
     /^\s*1\.\s+[\s\S]*?(?:→|->)/m.test(message) ||
     /\b(?:approved\.?\s*execute|setuju\.?\s*jalankan|lanjut eksekusi|setujui & jalankan)\b/i.test(message);
 
+  const uncodedMessage = message
+    .replace(/```[\s\S]*?```/g, " ")
+    .replace(/`[^`\n]+`/g, " ");
+  const hasInlinePlanSlash = /(?:^|\s)\/plan(?=$|\s)/i.test(uncodedMessage);
+
   // Dual-Trigger Non-Locking Planning Mode:
-  // - Manual ("plan"): user toggled Plan pill, pressed Shift+Tab, or ran /plan
+  // - Manual ("plan"): user toggled Plan pill, pressed Shift+Tab, or ran /plan anywhere in prompt
   // - Auto ("auto"): Smart Auto-Plan activates ONLY on large/architectural/explicit-plan tasks
   //   (normal edits, fixes, Q&A, commands, and "langsung aja" execute immediately without locking)
   const planTrigger: "manual" | "auto" | null =
-    requestedExecutionMode === "plan"
+    requestedExecutionMode === "plan" || hasInlinePlanSlash
       ? "manual"
       : isGoalMode
         ? null

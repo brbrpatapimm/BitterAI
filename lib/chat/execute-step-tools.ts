@@ -94,6 +94,24 @@ interface ExecuteStepToolsInput {
   instructionState?: UnifiedInstructionState;
 }
 
+/**
+ * Strips model-injected API namespace prefixes (e.g. Gemini's `default_api:edit_file`
+ * or `functions.read_file`) when the unwrapped name matches an authorized tool.
+ */
+export function normalizeModelToolName(
+  rawName: string,
+  allowedToolNames: ReadonlySet<string>
+): string {
+  const direct = resolveSkillToolAlias(rawName);
+  if (allowedToolNames.has(direct)) return direct;
+  const stripped = rawName.replace(/^(?:default_api|functions|tools)[:.]/i, "").trim();
+  if (stripped && stripped !== rawName) {
+    const strippedCanonical = resolveSkillToolAlias(stripped);
+    if (allowedToolNames.has(strippedCanonical)) return strippedCanonical;
+  }
+  return direct;
+}
+
 export async function executeStepTools(context: ExecuteStepToolsInput) {
   const { traceRecorder, calls, request, allowedAgentToolNames, agentPrefs, toolStep, chatMessages, ACTION_GUARD_TOOLS, turnProgress, canUseLocalFs, toolTurn, loopBreaker, send, mcpBindingMap, stuckDetector, autoDeepResearch } = context;
   traceRecorder.stepsCount += 1;
@@ -102,7 +120,7 @@ export async function executeStepTools(context: ExecuteStepToolsInput) {
   const pendingSystemNudges: string[] = [];
   for (const rawCall of calls) {
     if (request.signal.aborted) break;
-    const canonicalToolName = resolveSkillToolAlias(rawCall.name);
+    const canonicalToolName = normalizeModelToolName(rawCall.name, allowedAgentToolNames);
     const call =
       canonicalToolName !== rawCall.name
         ? { ...rawCall, name: canonicalToolName }

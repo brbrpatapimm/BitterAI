@@ -175,7 +175,7 @@ export function isFatalTargetLabel(label?: string): boolean {
   return FATAL_TARGET_LABEL_RE.test(label);
 }
 
-const CONTROL_DEVICE_SLASH_RE = /^\s*\/control-device(?:\s+([\s\S]*))?$/i;
+const CONTROL_DEVICE_SLASH_RE = /(?:^|\s)\/control-device(?=$|\s)/i;
 
 export interface ParsedControlDeviceCommand {
   invoked: boolean;
@@ -183,19 +183,26 @@ export interface ParsedControlDeviceCommand {
 }
 
 /**
- * Parses `/control-device [instruction]` from a raw user message.
+ * Parses `/control-device` anywhere in a raw user message (outside fenced/inline code).
  */
 export function parseControlDeviceCommand(input: string): ParsedControlDeviceCommand {
-  const match = (input || "").match(CONTROL_DEVICE_SLASH_RE);
+  const raw = input || "";
+  const masked = raw
+    .replace(/```[\s\S]*?```/g, (m) => " ".repeat(m.length))
+    .replace(/`[^`\n]+`/g, (m) => " ".repeat(m.length));
+  const match = CONTROL_DEVICE_SLASH_RE.exec(masked);
   if (!match) {
     return {
       invoked: false,
-      instruction: (input || "").trim(),
+      instruction: raw.trim(),
     };
   }
+  const tokenStart = match.index + (match[0].startsWith("/") ? 0 : 1);
+  const before = raw.slice(0, tokenStart).trim();
+  const after = raw.slice(tokenStart + "/control-device".length).trim();
   return {
     invoked: true,
-    instruction: (match[1] || "").trim(),
+    instruction: [before, after].filter(Boolean).join(" ").trim(),
   };
 }
 

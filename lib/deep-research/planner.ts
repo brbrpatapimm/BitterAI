@@ -41,7 +41,10 @@ export function trimToWordBoundary(text: string, maxChars: number): string {
 export function isDeepResearchPrompt(userMessage: string, hasAttachments = false): boolean {
   if (hasAttachments) return false;
   const trimmed = userMessage.trim();
-  if (/^\/research(?:\s+.+)?$/i.test(trimmed)) return true;
+  const uncoded = trimmed
+    .replace(/```[\s\S]*?```/g, " ")
+    .replace(/`[^`\n]+`/g, " ");
+  if (/(?:^|\s)\/research(?=$|\s)/i.test(uncoded)) return true;
   if (trimmed.length < 16 || trimmed.startsWith("/")) return false;
   if (NON_RESEARCH_RE.test(trimmed) || NON_RESEARCH_PREFERENCE_OR_META_RE.test(trimmed)) {
     return false;
@@ -56,7 +59,7 @@ export function isDeepResearchPrompt(userMessage: string, hasAttachments = false
 
 export function stripResearchPrefix(topic: string): string {
   const cleaned = topic
-    .replace(/^\/(?:research|search)\s+/i, "")
+    .replace(/(?:^|\s)\/(?:research|search)(?=$|\s)/gi, " ")
     .replace(/\s*--(speed|balanced|quality|academic|discussions|code|news|social|web)\b/gi, "")
     .replace(
       /^(?:tolong\s+|coba\s+|please\s+)?(?:lakukan\s+|buatkan\s+|cari\s+|run\s+)?(?:deep research|riset mendalam|riset lengkap|penelitian mendalam|analisis mendalam|analisa mendalam|tinjauan pustaka(?:\s+mendalam)?|studi komparatif|bandingkan(?:\s+secara\s+mendalam)?)\s*(?:tentang|mengenai|soal|terkait|on|about)?\s*/i,
@@ -69,7 +72,7 @@ export function stripResearchPrefix(topic: string): string {
 
 export function distillSearchCore(rawTopic: string, maxWords = 8): string {
   const stripped = rawTopic
-    .replace(/^\/(?:research|search)\s+/i, "")
+    .replace(/(?:^|\s)\/(?:research|search)(?=$|\s)/gi, " ")
     .replace(/\s*--(speed|balanced|quality|academic|discussions|code|news|social|web)\b/gi, "")
     .trim();
   const primarySentence = stripped.split(/(?:\.\s+|\n)/)[0] || stripped;

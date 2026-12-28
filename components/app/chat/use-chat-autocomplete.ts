@@ -62,15 +62,17 @@ export function useChatAutocomplete({
     const uptoCursor = cursorPos === null ? input : input.slice(0, cursorPos);
     if (!uptoCursor) return null;
 
-    // 1. Leading `/command` before first space
-    const slashMatch = /^\/([a-zA-Z0-9_:-]*)$/.exec(uptoCursor);
+    // 1. `/command` token at start of prompt OR preceded by whitespace/newline (never inside URLs/paths)
+    const slashMatch = /(?:^|\s)\/([a-zA-Z0-9_:-]*)$/.exec(uptoCursor);
     if (slashMatch) {
-      const key = `slash:${slashMatch[1]}`;
+      const q = slashMatch[1].toLowerCase();
+      const key = `slash:${q}`;
       if (acDismissedFor === key) return null;
+      const slashPos = uptoCursor.lastIndexOf("/");
       return {
         mode: "slash",
-        query: slashMatch[1].toLowerCase(),
-        tokenStart: 0,
+        query: q,
+        tokenStart: slashPos,
         tokenEnd: uptoCursor.length,
       };
     }
@@ -155,16 +157,23 @@ export function useChatAutocomplete({
 
   const handleSelectSlashItem = (item: SlashCommandItem) => {
     setAcDismissedFor(null);
-    if (item.immediate) {
+    const tokenStart = activeAcTrigger?.mode === "slash" ? activeAcTrigger.tokenStart : 0;
+    const tokenEnd = activeAcTrigger?.mode === "slash" ? activeAcTrigger.tokenEnd : input.length;
+    const before = input.slice(0, tokenStart);
+    const after = input.slice(tokenEnd);
+    const isStandaloneImmediate = item.immediate && !before.trim() && !after.trim();
+    if (isStandaloneImmediate) {
       void executeImmediateSlash(item.command);
       return;
     }
-    const nextVal = `/${item.command} `;
+    const inserted = `/${item.command} `;
+    const nextVal = `${before}${inserted}${after.replace(/^\s+/, "")}`;
+    const nextPos = before.length + inserted.length;
     setInput(nextVal);
-    setCursorPos(nextVal.length);
+    setCursorPos(nextPos);
     window.requestAnimationFrame(() => {
       composerRef.current?.focus();
-      composerRef.current?.setSelectionRange(nextVal.length, nextVal.length);
+      composerRef.current?.setSelectionRange(nextPos, nextPos);
     });
   };
 
