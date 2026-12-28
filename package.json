@@ -2,11 +2,11 @@
   "name": "bitter-ai",
   "version": "0.16.0-beta.35",
   "license": "MIT",
-  "description": "Autonomous AI coding desktop agent for Windows built with Next.js 15 & Tauri v2.",
-  "homepage": "https://github.com/brbrpatapimm/bitter-ai#readme",
+  "description": "Windows desktop coding agent that edits repositories safely with checkpoints, local code indexing, and test verification.",
+  "homepage": "https://github.com/brbrpatapimm/BitterAI#readme",
   "repository": {
     "type": "git",
-    "url": "https://github.com/brbrpatapimm/bitter-ai.git"
+    "url": "https://github.com/brbrpatapimm/BitterAI.git"
   },
   "keywords": [
     "ai-agent",

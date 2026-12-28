@@ -1,6 +1,6 @@
 # Contributing to Bitter AI
 
-Thank you for contributing. Follow the workflow and checks below before opening a Pull Request.
+Follow the setup steps and checks below before opening a Pull Request.
 
 ## Prerequisites
 
@@ -13,8 +13,8 @@ Thank you for contributing. Follow the workflow and checks below before opening 
 ## Setup from a Clean Clone
 
 ```powershell
-git clone https://github.com/brbrpatapimm/bitter-ai.git
-cd bitter-ai
+git clone https://github.com/brbrpatapimm/BitterAI.git
+cd BitterAI
 Copy-Item .env.example .env.local
 npm ci
 npm --prefix packages/cli ci

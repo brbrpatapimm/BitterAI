@@ -1,7 +1,7 @@
 {
   "name": "@bitter-ai/sdk",
   "version": "0.1.0",
-  "description": "OpenHands-inspired TypeScript Agent SDK & Headless Client for Bitter AI",
+  "description": "TypeScript agent SDK and headless client for Bitter AI.",
   "private": true,
   "type": "module",
   "main": "./dist/index.js",
