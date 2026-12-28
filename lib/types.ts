@@ -170,6 +170,24 @@ export interface UiReferenceOption {
   html: string;
 }
 
+export interface OAuthConnectionCardItem {
+  id: string;
+  kind: "oauth_connection";
+  mode: "connect" | "reconnect";
+  connectionKind: "mcp" | "provider" | "custom";
+  name: string;
+  resourceUrl: string;
+  mcpServerId?: string;
+  connectionId?: string;
+  brandIconUrl?: string;
+  protocolLabel?: string;
+  scopes?: string[];
+  permissions?: string[];
+  needsManualConfig?: boolean;
+  reason?: string;
+  status?: "pending" | "connected" | "dismissed";
+}
+
 export interface UiReferenceShowcaseItem {
   id: string;
   kind: "ui_references";
@@ -281,6 +299,7 @@ export type AgentToolItem =
   | ResearchSourcesItem
   | FollowUpSuggestionsItem
   | UiReferenceShowcaseItem
+  | OAuthConnectionCardItem
   | LiveUpdateItem
   | TurnOutcomeItem;
 

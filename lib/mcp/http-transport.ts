@@ -1,8 +1,10 @@
 import "server-only";
 import type { McpServerConfig } from "@/lib/mcp-store";
 import { reportSwallowedError } from "@/lib/metrics/swallowed-errors";
+import { getOAuthConnectionByMcpServerId, getValidOAuthAccessToken } from "@/lib/oauth";
 import {
   extractInitMetadata,
+  McpAuthRequiredError,
   MCP_PROTOCOL_VERSION,
   type JsonRpcResponse,
   type McpInitMetadata,
@@ -54,7 +56,26 @@ export async function runHttpMcpSequence<T>(
   let nextId = 1;
   let sessionId: string | null = null;
 
-  const sendRequest = async (method: string, params?: Record<string, unknown>, isNotification = false): Promise<unknown> => {
+  const hasStaticAuthHeader = Object.keys(server.headers ?? {}).some(
+    (k) => k.toLowerCase() === "authorization"
+  );
+  const resolvedConnectionId =
+    server.auth?.connectionId || getOAuthConnectionByMcpServerId(server.id)?.id;
+
+  const resolveBearerHeader = async (forceRefresh = false): Promise<string | null> => {
+    if (hasStaticAuthHeader || !resolvedConnectionId) return null;
+    const tok = await getValidOAuthAccessToken(resolvedConnectionId, { forceRefresh });
+    return tok.ok && tok.accessToken ? `Bearer ${tok.accessToken}` : null;
+  };
+
+  let activeBearer = await resolveBearerHeader(false);
+
+  const sendRequest = async (
+    method: string,
+    params?: Record<string, unknown>,
+    isNotification = false,
+    allowAuthRetry = true
+  ): Promise<unknown> => {
     const id = isNotification ? undefined : nextId++;
     const body = isNotification
       ? { jsonrpc: "2.0", method, ...(params ? { params } : {}) }
@@ -67,6 +88,7 @@ export async function runHttpMcpSequence<T>(
         "Content-Type": "application/json",
         Accept: "application/json, text/event-stream",
         ...(server.headers ?? {}),
+        ...(activeBearer && !hasStaticAuthHeader ? { Authorization: activeBearer } : {}),
         ...(sessionId ? { "Mcp-Session-Id": sessionId } : {}),
       };
       const res = await fetch(targetUrl, {
@@ -74,6 +96,22 @@ export async function runHttpMcpSequence<T>(
       });
       const returnedSession = res.headers.get("mcp-session-id");
       if (returnedSession) sessionId = returnedSession;
+
+      if (res.status === 401) {
+        if (allowAuthRetry && resolvedConnectionId && !hasStaticAuthHeader) {
+          const refreshed = await resolveBearerHeader(true);
+          if (refreshed) {
+            activeBearer = refreshed;
+            return await sendRequest(method, params, isNotification, false);
+          }
+        }
+        throw new McpAuthRequiredError(
+          server.id,
+          res.headers.get("www-authenticate"),
+          resolvedConnectionId
+        );
+      }
+
       if (isNotification) return null;
 
       const text = await res.text();

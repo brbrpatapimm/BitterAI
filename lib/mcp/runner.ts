@@ -13,6 +13,7 @@ import {
   MAX_ACTIVE_MCP_SERVERS,
   MAX_MCP_TOOLS_PER_SERVER,
   MAX_TOTAL_MCP_TOOLS,
+  McpAuthRequiredError,
   MCP_TOOL_OUTPUT_MAX_CHARS,
   normalizeMcpToolArgs,
   type ActiveMcpToolBinding,
@@ -54,16 +55,29 @@ export async function inspectMcpServer(server: McpServerConfig, forceRefresh = f
       const result: McpInspectionResult = {
         serverId: server.id, ok: true, tools,
         serverName: initMeta.serverName, protocolVersion: initMeta.protocolVersion, instructions: initMeta.instructions,
+        ...(initMeta.brandIconUrl ? { brandIconUrl: initMeta.brandIconUrl } : {}),
         latencyMs: Date.now() - t0,
       };
       toolsCache.set(server.id, { result, fetchedAt: Date.now() });
       appendMcpLog("INFO", server.id, `Connected (${server.transport}) in ${result.latencyMs}ms · ${tools.length} tools`);
       return result;
     } catch (err) {
+      const isAuthErr = err instanceof McpAuthRequiredError;
       const errMsg = err instanceof Error ? err.message : "Failed to connect to MCP server";
       const prevCached = toolsCache.get(server.id);
       const result: McpInspectionResult = {
-        serverId: server.id, ok: false, tools: [], latencyMs: Date.now() - t0, error: errMsg,
+        serverId: server.id,
+        ok: false,
+        tools: [],
+        latencyMs: Date.now() - t0,
+        error: errMsg,
+        ...(isAuthErr
+          ? {
+              needsOAuth: true,
+              wwwAuthenticate: err.wwwAuthenticate,
+              oauthConnectionId: err.oauthConnectionId,
+            }
+          : {}),
       };
       toolsCache.set(server.id, { result, fetchedAt: Date.now() });
       const ttlMs = getMcpCacheTtlMs(server, false);
@@ -93,7 +107,14 @@ export async function callMcpServerTool(
   toolName: string,
   args: Record<string, unknown>,
   inputSchema?: Record<string, unknown>
-): Promise<{ ok: boolean; output: string; error?: string }> {
+): Promise<{
+  ok: boolean;
+  output: string;
+  error?: string;
+  needsOAuth?: boolean;
+  wwwAuthenticate?: string;
+  oauthConnectionId?: string;
+}> {
   try {
     const effectiveArgs = normalizeMcpToolArgs(args, inputSchema);
     const runner = server.transport === "http" ? runHttpMcpSequence : runStdioMcpSequence;
@@ -111,6 +132,16 @@ export async function callMcpServerTool(
 
     return { ok: true, output: compactMcpToolOutput(JSON.stringify(res ?? {}), MCP_TOOL_OUTPUT_MAX_CHARS) };
   } catch (err) {
+    if (err instanceof McpAuthRequiredError) {
+      return {
+        ok: false,
+        output: "",
+        error: err.message,
+        needsOAuth: true,
+        wwwAuthenticate: err.wwwAuthenticate,
+        oauthConnectionId: err.oauthConnectionId,
+      };
+    }
     return { ok: false, output: "", error: err instanceof Error ? err.message : "MCP tool call failed" };
   }
 }

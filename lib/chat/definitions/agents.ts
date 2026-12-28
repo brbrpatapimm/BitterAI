@@ -66,6 +66,43 @@ export const LOAD_MCP_TOOLS_TOOL: OpenAI.Chat.Completions.ChatCompletionTool = {
   },
 };
 
+export const PROPOSE_CONNECTION_TOOL: OpenAI.Chat.Completions.ChatCompletionTool = {
+  type: "function",
+  function: {
+    name: "propose_connection",
+    description:
+      "Render an interactive brand-aware Sign-In & Connect card directly in the chat when the user asks to connect an MCP server or any OAuth 2.0 service (e.g. Wispbyte, Linear, Notion, GitHub, Supabase, Figma, or a custom remote URL). Automatically discovers OAuth 2.0 metadata and brand icon so the user can sign in with 1 click inside Bitter's built-in virtual browser. ALWAYS call this instead of telling the user to paste JSON into Settings manually.",
+    parameters: {
+      type: "object",
+      properties: {
+        resource_url: {
+          type: "string",
+          description: "HTTPS (or local loopback HTTP) MCP server URL or OAuth resource URL (e.g. 'https://wispbyte.com/mcp')",
+        },
+        name: {
+          type: "string",
+          description: "Human-readable service/brand name (e.g. 'Wispbyte', 'Linear', 'Notion')",
+        },
+        kind: {
+          type: "string",
+          enum: ["mcp", "provider", "custom"],
+          description: "Connection category. Defaults to 'mcp'.",
+        },
+        scopes: {
+          type: "array",
+          items: { type: "string" },
+          description: "Optional list of OAuth scopes to request if known.",
+        },
+        reason: {
+          type: "string",
+          description: "Short plain-language reason shown on the Sign-In card.",
+        },
+      },
+      required: ["resource_url"],
+    },
+  },
+};
+
 export const READ_SKILL_TOOL: OpenAI.Chat.Completions.ChatCompletionTool = {
   type: "function",
   function: {

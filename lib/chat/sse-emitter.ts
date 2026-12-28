@@ -13,6 +13,7 @@ export type ChatStreamEvent =
   | "intelligence_event"
   | "live_update"
   | "meta"
+  | "oauth_connection"
   | "partial_saved"
   | "plan"
   | "plan_approval"
