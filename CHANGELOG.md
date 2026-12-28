@@ -1,6 +1,6 @@
 # Changelog
 
-## [Unreleased]
+## [0.16.0-beta.37] - 2026-12-28
 
 ### Added
 - Universal OAuth 2.0 engine (`lib/oauth/`) with RFC 9728 protected resource discovery, RFC 8414/OIDC discovery, RFC 7591 dynamic client registration, PKCE S256, single-flight token refresh, and an `AES-256-GCM` encrypted local vault (#215).
@@ -12,6 +12,9 @@
 ### Fixed
 - Auto-synced per-conversation `memory.md` from modified files, passing check/lint/build/commit commands, and natural skill or language preferences while blocking empty/skipped verification bypasses, quoted-command false positives, and >10 file count regressions (#212, #215).
 - Aligned `windowKey` between `openInAppBrowser` and `closeInAppBrowser` in `lib/tauri.ts` so windows with colons or special characters close reliably (#215).
+
+### Documentation
+- Updated `README.md`, `CHANGELOG.md`, and repository metadata for OAuth 2.0, the in-app sign-in window, and auto-synced `memory.md`.
 
 ## [0.16.0-beta.36] - 2026-12-28
 
