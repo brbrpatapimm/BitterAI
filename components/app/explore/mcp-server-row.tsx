@@ -6,16 +6,19 @@ import {
   ChevronDown,
   ChevronRight,
   Globe,
+  KeyRound,
   Loader2,
   Pencil,
   Terminal as TerminalIcon,
   Trash2,
   Wrench,
 } from "lucide-react";
+import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { BrandAvatar } from "@/components/ui/tabler-icons";
 import { presets } from "@/lib/motion";
+import { openInAppBrowser } from "@/lib/tauri";
 import type { McpServerClient, McpStatusClient } from "./types";
 import { ToggleSwitch } from "./toggle-switch";
 
@@ -53,6 +56,17 @@ function ServerStatusBadge({
       </span>
     );
   }
+  if (status.needsOAuth) {
+    return (
+      <span
+        title={status.error}
+        className="inline-flex items-center gap-1 rounded-full border border-amber-500/30 bg-amber-500/10 px-2 py-0.5 text-[10px] text-amber-400"
+      >
+        <span className="size-1.5 rounded-full bg-amber-400" />
+        Needs sign-in
+      </span>
+    );
+  }
   return (
     <span
       title={status.error}
@@ -74,6 +88,74 @@ export function McpServerRow({
   onDelete,
   onToggleEnabled,
 }: McpServerRowProps) {
+  const [signingIn, setSigningIn] = React.useState(false);
+
+  const handleOAuthSignIn = async () => {
+    if (!server.url) return;
+    setSigningIn(true);
+    try {
+      const res = await fetch("/api/oauth/start", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          resourceUrl: server.url,
+          name: server.name,
+          kind: "mcp",
+          mcpServerId: server.id,
+          brandIconUrl: server.avatarUrl || status?.brandIconUrl,
+          wwwAuthenticate: status?.wwwAuthenticate,
+        }),
+      });
+      const data = (await res.json()) as {
+        ok?: boolean;
+        state?: string;
+        authorizationUrl?: string;
+        error?: string;
+      };
+      if (!data.ok || !data.authorizationUrl || !data.state) {
+        toast.error(data.error || "OAuth sign-in requires manual setup in OAuth Vault below.");
+        setSigningIn(false);
+        return;
+      }
+      await openInAppBrowser({
+        url: data.authorizationUrl,
+        title: `Sign in — ${server.name}`,
+        windowKey: `oauth_${server.id}`,
+      });
+      const startedAt = Date.now();
+      const timer = setInterval(async () => {
+        if (Date.now() - startedAt > 180_000) {
+          clearInterval(timer);
+          setSigningIn(false);
+          return;
+        }
+        try {
+          const stRes = await fetch(`/api/oauth/status?state=${encodeURIComponent(data.state!)}`, {
+            cache: "no-store",
+          });
+          if (!stRes.ok) return;
+          const stData = (await stRes.json()) as { flowStatus?: string; error?: string | null };
+          if (stData.flowStatus === "connected") {
+            clearInterval(timer);
+            setSigningIn(false);
+            toast.success(`${server.name} signed in`);
+            window.dispatchEvent(new CustomEvent("bitter:oauth_connected"));
+            onTest();
+          } else if (stData.flowStatus === "error") {
+            clearInterval(timer);
+            setSigningIn(false);
+            toast.error(stData.error || "Sign-in failed.");
+          }
+        } catch {
+          // Retry on next tick
+        }
+      }, 1200);
+    } catch {
+      toast.error("Could not open OAuth sign-in.");
+      setSigningIn(false);
+    }
+  };
+
   const targetText =
     server.transport === "http"
       ? server.url || ""
@@ -127,6 +209,22 @@ export function McpServerRow({
         </div>
 
         <div className="flex shrink-0 items-center gap-1.5">
+          {server.transport === "http" && status?.needsOAuth && (
+            <Button
+              type="button"
+              size="xs"
+              disabled={signingIn}
+              onClick={() => void handleOAuthSignIn()}
+              className="h-7 gap-1 bg-[var(--action-accent)] px-2.5 text-xs text-white hover:bg-[var(--action-accent-hover)]"
+            >
+              {signingIn ? (
+                <Loader2 className="size-3 animate-spin" />
+              ) : (
+                <KeyRound className="size-3" />
+              )}
+              <span>Sign in</span>
+            </Button>
+          )}
           <Button
             type="button"
             variant="outline"

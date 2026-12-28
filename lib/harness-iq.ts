@@ -52,6 +52,7 @@ export function buildHighIqLocalSystemPrompt(opts: HighIqPromptOptions): string 
   }
   capabilities.push(
     "`present_ui_references`",
+    "`propose_connection`",
     "`present_plan`",
     "`update_plan`",
     "`ask_user`",

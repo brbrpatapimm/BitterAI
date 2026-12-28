@@ -22,6 +22,7 @@ import {
   invalidateMcpToolsCache,
 } from "@/lib/mcp-client";
 import { resolveGitHubAvatarUrl } from "@/lib/marketplace";
+import { deriveBrandIconUrl } from "@/lib/oauth";
 import { BITTER_MCP_TOOLS } from "@/lib/mcp-server/tool-definitions";
 
 export const runtime = "nodejs";
@@ -39,6 +40,7 @@ const upsertSchema = z.object({
   headers: z.record(z.string()).optional(),
   enabled: z.boolean().optional(),
   description: z.string().max(400).optional(),
+  avatarUrl: z.string().max(2048).optional(),
 });
 
 const postSchema = z.discriminatedUnion("action", [
@@ -78,7 +80,8 @@ function buildOverviewResponse(request: Request, cwd?: string) {
       ...redactServerForClient(s),
       avatarUrl:
         s.avatarUrl ||
-        resolveGitHubAvatarUrl([s.id, s.name, s.url, s.command, ...(s.args ?? [])]),
+        resolveGitHubAvatarUrl([s.id, s.name, s.url, s.command, ...(s.args ?? [])]) ||
+        (s.url ? deriveBrandIconUrl(s.url) : undefined),
     })),
     rawJsonExport: exportMcpServersAsJson(servers.map(redactServerForClient)),
     statuses,
@@ -214,6 +217,11 @@ export async function POST(request: Request) {
       source: existing?.source ?? "bitter",
       ...(existing?.importedFrom ? { importedFrom: existing.importedFrom } : {}),
       ...(data.description ? { description: data.description } : {}),
+      ...((data.avatarUrl && /^https:\/\//i.test(data.avatarUrl.trim())
+        ? { avatarUrl: data.avatarUrl.trim() }
+        : existing?.avatarUrl
+          ? { avatarUrl: existing.avatarUrl }
+          : {})),
     };
 
     if (nextServer.transport === "stdio" && !nextServer.command) {
