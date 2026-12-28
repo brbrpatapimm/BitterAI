@@ -77,7 +77,7 @@ describe("SM07: evaluation metrics, stale historical label, and flag-OFF regress
       fs.mkdirSync(subDir, { recursive: true });
       process.env.BITTER_DATA_DIR = subDir;
       if (flagOn) process.env.BITTER_SESSION_MEMORY = "1";
-      else delete process.env.BITTER_SESSION_MEMORY;
+      else process.env.BITTER_SESSION_MEMORY = "0";
 
       if (flagOn && entryCount > 0) {
         const ops = Array.from({ length: Math.min(entryCount, MAX_SESSION_MEMORY_ENTRIES) }, (_, i) => ({
@@ -141,8 +141,8 @@ describe("SM07: evaluation metrics, stale historical label, and flag-OFF regress
     fs.mkdirSync(convDir, { recursive: true });
     fs.writeFileSync(path.join(convDir, "memory.md"), "# Legacy Custom\nOriginal content\n", "utf8");
 
-    // Disable flag.
-    delete process.env.BITTER_SESSION_MEMORY;
+    // Disable flag explicitly.
+    process.env.BITTER_SESSION_MEMORY = "0";
     const snap = listManagedDocs({
       conversationId: "conv-sm07",
       baseDataDir: dataDir,

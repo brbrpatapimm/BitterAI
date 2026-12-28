@@ -134,7 +134,7 @@ export interface SessionMemoryReadResult {
 }
 
 export function isSessionMemoryEnabled(): boolean {
-  return process.env.BITTER_SESSION_MEMORY === "1";
+  return process.env.BITTER_SESSION_MEMORY !== "0";
 }
 
 export function countCodePoints(text: string): number {

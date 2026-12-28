@@ -210,7 +210,7 @@ describe("SM09: audit findings SM-F01, SM-F02, SM-F03 integration", () => {
   });
 
   it("emits no session_memory_updated and creates no DB when BITTER_SESSION_MEMORY is OFF", async () => {
-    delete process.env.BITTER_SESSION_MEMORY;
+    process.env.BITTER_SESSION_MEMORY = "0";
     const emitted: Array<{ event: string; data: unknown }> = [];
     const send = ((event: string, data: unknown) => {
       emitted.push({ event, data });

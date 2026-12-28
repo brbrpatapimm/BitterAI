@@ -67,7 +67,7 @@ const CONCEPT_EXPANSION_STOP = new Set([
 ]);
 
 export function isHybridRetrievalEnabled(): boolean {
-  return process.env.BITTER_HYBRID_RETRIEVAL === "1";
+  return process.env.BITTER_HYBRID_RETRIEVAL !== "0";
 }
 
 export function extractQueryIdentifiersAndTerms(rawQuery: string): {
