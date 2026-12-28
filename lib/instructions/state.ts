@@ -645,9 +645,17 @@ export function buildUnifiedInstructionStateFromMessages(
   return reduceInstructionEvents(events, scope);
 }
 
+export function isEnforceableToolConstraint(c: InstructionEvent): boolean {
+  if (c.effect !== "deny" && c.effect !== "limit") return false;
+  const action = c.action ?? "other";
+  const targetType = c.target?.type ?? "workspace";
+  if (action === "other" && (targetType === "workspace" || targetType === "topic")) return false;
+  return true;
+}
+
 export function projectToolPolicyRules(state: UnifiedInstructionState): ToolPolicyRule[] {
   return state.activeConstraints
-    .filter((c) => c.effect === "deny" || c.effect === "limit")
+    .filter(isEnforceableToolConstraint)
     .map((c) => ({
       eventId: c.id,
       action: c.action ?? "other",
@@ -663,7 +671,12 @@ export function projectToolPolicyRules(state: UnifiedInstructionState): ToolPoli
 export function projectMandatoryPromptBlock(state: UnifiedInstructionState): string {
   const lines: string[] = [];
   for (const c of state.activeConstraints) {
-    lines.push(`- [constraint:${c.action ?? "other"}:${c.target?.key ?? "*"}] ${c.safeValue ?? ""}`.trim());
+    const isSoftGuideline = (c.action ?? "other") === "other" && (c.target?.type ?? "workspace") === "workspace";
+    if (isSoftGuideline) {
+      lines.push(`- [guideline] ${c.safeValue ?? ""}`.trim());
+    } else {
+      lines.push(`- [constraint:${c.action ?? "other"}:${c.target?.key ?? "*"}] ${c.safeValue ?? ""}`.trim());
+    }
   }
   for (const p of state.activePreferences) {
     lines.push(`- [preference:${p.topic ?? "general"}${isTemporaryLifetime(p.lifetime) ? ":temp" : ""}] ${p.safeValue ?? ""}`.trim());

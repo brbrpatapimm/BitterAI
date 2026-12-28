@@ -79,7 +79,6 @@ export interface CompactedTerminalLog {
   preservedErrorLine: string | null;
 }
 
-const CONSTRAINT_RE = /\b(?:do not|don't|never|jangan|dilarang|must not|forbidden)\b/i;
 const LIFT_CONSTRAINT_RE = /\b(?:boleh\s+(?:di)?(?:edit|ubah|sentuh|modify)|sudah\s+boleh\s+(?:di)?(?:edit|ubah|sentuh|modify)|bebas\s+(?:di)?(?:edit|ubah)|you\s+may\s+(?:edit|modify)|allow\s+editing|cancel\s+(?:all\s+)?restriction|cabut\s+(?:semua\s+)?larangan|batalkan\s+(?:semua\s+)?larangan|hapus\s+(?:semua\s+)?larangan|lift\s+(?:all\s+)?restriction|revoke\s+(?:all\s+)?restriction|all\s+restrictions\s+(?:are\s+)?(?:lifted|cancelled|canceled|removed)|tidak\s+ada\s+larangan\s+lagi)\b/i;
 const CORRECTION_RE = /\b(?:actually|correction|instead|koreksi|ganti|ubah|berubah|mulai sekarang|from now on|switch to)\b/i;
 const DECISION_RE = /\b(?:decided|decision|we will|pilih|keputusan|sepakat|use\s+[a-z0-9-]+)\b/i;
@@ -367,9 +366,7 @@ export function extractMustKeepFacts(messages: ChatCompressionMessage[]): MustKe
         const isConstraint =
           speechAct !== "double_negative_positive" &&
           !isPmPref &&
-          (CONSTRAINT_RE.test(normalizedClause) ||
-            isInformalProhibitionClause(clause) ||
-            isReadOnlyDirectiveClause(clause));
+          (isInformalProhibitionClause(clause) || isReadOnlyDirectiveClause(clause));
 
         if (isConstraint) {
           const isReadOnly = isReadOnlyDirectiveClause(clause);

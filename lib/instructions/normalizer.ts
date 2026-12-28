@@ -206,10 +206,10 @@ export function isImplementationGoAheadClause(clause: string): boolean {
     return false;
   }
   return (
-    /\b(?:sekarang|silakan|silahkan|mulai)\s+(?:boleh\s+|bisa\s+|silakan\s+|lanjut\s+)?(?:edit|ubah|implementasi(?:kan)?|terapkan|perbaiki|audit\s+dan\s+perbaiki|kerjakan|coding)\b/i.test(norm) ||
+    /\b(?:sekarang|silakan|silahkan|mulai|langsung(?:\s+saja)?|ayo|gas)\s+(?:boleh\s+|bisa\s+|silakan\s+|lanjut\s+)?(?:edit|ubah|implementasi(?:kan)?|terapkan|perbaiki|audit\s+dan\s+perbaiki|kerjakan|coding|fix|commit)\b/i.test(norm) ||
     /\b(?:boleh|sudah\s+boleh|bebas)\s+(?:di)?(?:edit|ubah|implementasi(?:kan)?)\b/i.test(norm) ||
-    /\b(?:now|please\s+now)\s+(?:go\s+ahead\s+and\s+|you\s+may\s+)?(?:implement|edit|modify|apply|fix|code)\b/i.test(norm) ||
-    /\b(?:go\s+ahead\s+and|you\s+may\s+now|you\s+can\s+now|allowed\s+to)\s+(?:edit|modify|implement|apply|fix)\b/i.test(norm)
+    /\b(?:now|please\s+now)\s+(?:go\s+ahead\s+and\s+|you\s+may\s+)?(?:implement|edit|modify|apply|fix|code|commit)\b/i.test(norm) ||
+    /\b(?:go\s+ahead\s+and|you\s+may\s+now|you\s+can\s+now|allowed\s+to|proceed\s+(?:with|to))\s+(?:edit|modify|implement(?:ation)?|apply|fix|commit)\b/i.test(norm)
   );
 }
 
