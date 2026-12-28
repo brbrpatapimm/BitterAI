@@ -243,6 +243,10 @@ export function buildPersistedTurnOutcome(params: {
       ),
     hasConflict: Boolean(toolTurn.hadCheckpointConflict),
     conflictDetail: toolTurn.lastConflictDetail ?? null,
+    blockedReason:
+      appliedCount === 0 && (toolTurn.blockedByPolicyCount ?? 0) > 0
+        ? toolTurn.lastPolicyBlockReason || "Blocked by active user instruction."
+        : null,
     partialDetails,
     verification,
     testIntegrity,

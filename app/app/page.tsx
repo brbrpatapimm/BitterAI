@@ -21,18 +21,33 @@ function stripPreviewMarkdown(raw: string): string {
 }
 
 export default async function AppPage() {
-  const supabase = await createClient();
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
+  let supabase: Awaited<ReturnType<typeof createClient>>;
+  let user: Awaited<
+    ReturnType<Awaited<ReturnType<typeof createClient>>["auth"]["getUser"]>
+  >["data"]["user"] = null;
+  try {
+    supabase = await createClient();
+    const { data, error } = await supabase.auth.getUser();
+    if (error) {
+      console.error("[app/page] Supabase auth.getUser returned error:", error.message);
+    } else {
+      user = data.user;
+    }
+  } catch (err) {
+    console.error("[app/page] Supabase auth check failed:", err);
+    redirect("/login?authError=1");
+  }
 
   if (!user) {
     redirect("/login");
   }
 
   const catalog = getInitialModelsForSsr();
-  const [{ data: profileRow }, { data: workspaceRows }, { data: convRows }] =
-    await Promise.all([
+  let profileRow: unknown = null;
+  let workspaceRows: unknown[] | null = null;
+  let convRows: unknown[] | null = null;
+  try {
+    const [profileRes, workspacesRes, convsRes] = await Promise.all([
       supabase
         .from("profiles")
         .select("id, name, avatar_url, default_model, theme")
@@ -49,32 +64,42 @@ export default async function AppPage() {
         .eq("user_id", user.id)
         .order("updated_at", { ascending: false }),
     ]);
+    profileRow = profileRes.data;
+    workspaceRows = workspacesRes.data;
+    convRows = convsRes.data;
+  } catch (err) {
+    console.error("[app/page] Initial SSR queries failed:", err);
+  }
 
   let workspaces = (workspaceRows ?? []) as WorkspaceData[];
 
   if (workspaces.length === 0) {
-    const { data: createdWs } = await supabase
-      .from("workspaces")
-      .insert({ user_id: user.id, name: "Default" })
-      .select("id, name, created_at")
-      .single();
+    try {
+      const { data: createdWs } = await supabase
+        .from("workspaces")
+        .insert({ user_id: user.id, name: "Default" })
+        .select("id, name, created_at")
+        .single();
 
-    if (createdWs) {
-      workspaces = [createdWs as WorkspaceData];
-      await persistWorkspaceFile(
-        supabase,
-        user.id,
-        createdWs.id,
-        "README.md",
-        "# Bitter Workspace\n\nWorkspace siap dipakai.\n"
-      ).catch(() => null);
-      await persistWorkspaceFile(
-        supabase,
-        user.id,
-        createdWs.id,
-        "src/index.js",
-        'function greet(name) {\n  return `Halo, ${name}`;\n}\n\nconsole.log(greet("Bitter AI"));\n'
-      ).catch(() => null);
+      if (createdWs) {
+        workspaces = [createdWs as WorkspaceData];
+        await persistWorkspaceFile(
+          supabase,
+          user.id,
+          createdWs.id,
+          "README.md",
+          "# Bitter Workspace\n\nWorkspace siap dipakai.\n"
+        ).catch(() => null);
+        await persistWorkspaceFile(
+          supabase,
+          user.id,
+          createdWs.id,
+          "src/index.js",
+          'function greet(name) {\n  return `Halo, ${name}`;\n}\n\nconsole.log(greet("Bitter AI"));\n'
+        ).catch(() => null);
+      }
+    } catch (err) {
+      console.error("[app/page] Default workspace bootstrap failed:", err);
     }
   }
 
@@ -83,34 +108,38 @@ export default async function AppPage() {
   const previewMap = new Map<string, string>();
 
   const convIds = rawConversations.slice(0, 30).map((c) => c.id);
-  const [filesRes, msgsRes] = await Promise.all([
-    workspaces[0]
-      ? supabase
-          .from("files")
-          .select("id, workspace_id, path, content, storage_path, updated_at")
-          .eq("workspace_id", workspaces[0].id)
-          .order("path", { ascending: true })
-      : Promise.resolve({ data: null }),
-    convIds.length > 0
-      ? supabase
-          .from("messages")
-          .select("conversation_id, role, content, created_at")
-          .in("conversation_id", convIds)
-          .eq("role", "assistant")
-          .order("created_at", { ascending: false })
-          .limit(80)
-      : Promise.resolve({ data: null }),
-  ]);
+  try {
+    const [filesRes, msgsRes] = await Promise.all([
+      workspaces[0]
+        ? supabase
+            .from("files")
+            .select("id, workspace_id, path, content, storage_path, updated_at")
+            .eq("workspace_id", workspaces[0].id)
+            .order("path", { ascending: true })
+        : Promise.resolve({ data: null }),
+      convIds.length > 0
+        ? supabase
+            .from("messages")
+            .select("conversation_id, role, content, created_at")
+            .in("conversation_id", convIds)
+            .eq("role", "assistant")
+            .order("created_at", { ascending: false })
+            .limit(80)
+        : Promise.resolve({ data: null }),
+    ]);
 
-  if (filesRes.data) {
-    initialFiles = filesRes.data as WorkspaceFileData[];
-  }
-
-  for (const row of msgsRes.data ?? []) {
-    if (!previewMap.has(row.conversation_id) && row.content) {
-      const cleaned = stripPreviewMarkdown(row.content);
-      if (cleaned) previewMap.set(row.conversation_id, cleaned);
+    if (filesRes.data) {
+      initialFiles = filesRes.data as WorkspaceFileData[];
     }
+
+    for (const row of msgsRes.data ?? []) {
+      if (!previewMap.has(row.conversation_id) && row.content) {
+        const cleaned = stripPreviewMarkdown(row.content);
+        if (cleaned) previewMap.set(row.conversation_id, cleaned);
+      }
+    }
+  } catch (err) {
+    console.error("[app/page] Initial files/messages fetch failed:", err);
   }
 
   const conversations: ConversationData[] = rawConversations.map((c) => ({

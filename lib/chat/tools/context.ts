@@ -24,6 +24,8 @@ export interface ToolTurnState {
   hadPreEditVerificationFailure?: boolean;
   hadEditAttempt?: boolean;
   failedEditAttempts?: number;
+  blockedByPolicyCount?: number;
+  lastPolicyBlockReason?: string | null;
   hadCheckpointConflict?: boolean;
   lastConflictDetail?: string | null;
   unrecoveredLoopBreaker: boolean;
@@ -161,6 +163,8 @@ export function createToolTurnState(modelUsed: string, currentLocalCwd: string):
     hadPreEditVerificationFailure: false,
     hadEditAttempt: false,
     failedEditAttempts: 0,
+    blockedByPolicyCount: 0,
+    lastPolicyBlockReason: null,
     hadCheckpointConflict: false,
     lastConflictDetail: null,
     consecutivePostEditTestFailures: 0,

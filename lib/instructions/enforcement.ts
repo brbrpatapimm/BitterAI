@@ -12,7 +12,7 @@ export interface ToolEnforcementResult {
 const MUTATING_SHELL_PUSH_RE = /\b(?:git\s+(?:push|send-email)|gh\s+release\s+create|npm\s+publish|pnpm\s+publish)\b/i;
 const MUTATING_SHELL_DELETE_RE = /\b(?:rm\s+|del\s+|remove-item\s+|rmdir\s+|unlink\s+|git\s+rm\s+)/i;
 const MUTATING_SHELL_WRITE_RE =
-  /(?:\b(?:set-content|add-content|out-file|sed\s+-i|tee\s+)\b|(?:^|[^0-9&])>>?\s*["']?([^\s"'|;&]+))/i;
+  /(?:\b(?:set-content|add-content|out-file|sed\s+-i|tee\s+)\b|(?:^|[^0-9&])>>?\s*(?:"([^"]+)"|'([^']+)'|([^\s"'|;&`<>]+)))/i;
 const MUTATING_MCP_TOOL_RE =
   /(?:write|edit|patch|update|create|delete|remove|unlink|push|deploy|publish|apply|set_file|replace_file|run_script|exec)/i;
 
@@ -55,22 +55,31 @@ function toWorkspaceRelative(rawPath: string, cwd?: string): string {
   return normRaw;
 }
 
+function isPlausibleShellTargetPath(raw: string): boolean {
+  const p = raw.trim();
+  if (!p) return false;
+  if (/^nul$/i.test(p) || /^\/dev\/null$/i.test(p)) return false;
+  if (/^&\d+$/.test(p)) return false;
+  if (/^[`"'()\[\]{}<>|;&$=+]+$/.test(p)) return false;
+  return true;
+}
+
 function extractCommandTargetPaths(cmd: string): string[] {
   const out: string[] = [];
-  const redirectRe = />>?\s*(?:"([^"]+)"|'([^']+)'|([^\s"'|;&]+))/g;
+  const redirectRe = />>?\s*(?:"([^"]+)"|'([^']+)'|([^\s"'|;&`<>]+))/g;
   for (const m of cmd.matchAll(redirectRe)) {
     const p = (m[1] || m[2] || m[3] || "").trim();
-    if (p && !/^nul$/i.test(p) && !/^\/dev\/null$/i.test(p)) out.push(p);
+    if (isPlausibleShellTargetPath(p)) out.push(p);
   }
-  const rmRe = /\b(?:rm(?:\s+-[a-z]+)*|del(?:\s+\/[a-z]+)*|remove-item(?:\s+-[a-z]+)*)\s+(?:"([^"]+)"|'([^']+)'|([^\s"'|;&]+))/gi;
+  const rmRe = /\b(?:rm(?:\s+-[a-z]+)*|del(?:\s+\/[a-z]+)*|remove-item(?:\s+-[a-z]+)*)\s+(?:"([^"]+)"|'([^']+)'|([^\s"'|;&`<>]+))/gi;
   for (const m of cmd.matchAll(rmRe)) {
     const p = (m[1] || m[2] || m[3] || "").trim();
-    if (p) out.push(p);
+    if (isPlausibleShellTargetPath(p)) out.push(p);
   }
-  const setContentRe = /\b(?:set-content|add-content|out-file)\s+(?:-(?:path|literalpath)\s+)?(?:"([^"]+)"|'([^']+)'|([^\s"'|;&]+))/gi;
+  const setContentRe = /\b(?:set-content|add-content|out-file)\s+(?:-(?:path|literalpath)\s+)?(?:"([^"]+)"|'([^']+)'|([^\s"'|;&`<>]+))/gi;
   for (const m of cmd.matchAll(setContentRe)) {
     const p = (m[1] || m[2] || m[3] || "").trim();
-    if (p) out.push(p);
+    if (isPlausibleShellTargetPath(p)) out.push(p);
   }
   return out;
 }
