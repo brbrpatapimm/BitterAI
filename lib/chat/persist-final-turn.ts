@@ -272,12 +272,32 @@ export async function persistFinalReply(
   };
 
   if (message) {
+    const appliedFiles = Array.from(
+      new Set([
+        ...(turnOutcome.evidence?.patches.effectiveAppliedPaths ?? []),
+        ...collectedToolItems
+          .filter((i): i is Extract<AgentToolItem, { kind: "write_file" }> => i.kind === "write_file" && i.status === "applied")
+          .map((i) => i.path),
+      ])
+    );
+    const executedCommands = collectedToolItems
+      .filter(
+        (i): i is Extract<AgentToolItem, { kind: "run_command" }> =>
+          i.kind === "run_command" &&
+          i.status === "executed" &&
+          typeof i.exitCode === "number" &&
+          typeof i.command === "string"
+      )
+      .map((i) => ({ command: i.command, exitCode: i.exitCode as number }));
+
     captureTurnSessionMemory({
       auth, activeConversationId, activeWorkspaceId, message, agentPrefs, knownSecrets, signal: request?.signal,
       learningWorkspaceScope: workspaceMemoryScope || traceRecorder?.workspaceScope,
       turnId: traceRecorder?.turnId || turnCheckpointId,
       sourceMessageId: getPersistedUserMessageId() ?? checkpointUserMessageId ?? undefined,
       verificationEvidence: toolTurn.verificationEvidence ?? null,
+      modifiedFiles: appliedFiles,
+      executedCommands,
       aborted: Boolean(request?.signal.aborted),
       outcomeStatus: mapOutcomeToLegacyTrace(turnOutcome.status, turnOutcome.noChangesReason),
       onUpdated: (ev) => send("session_memory_updated", ev),
