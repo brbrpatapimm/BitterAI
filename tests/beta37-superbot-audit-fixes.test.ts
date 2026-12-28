@@ -413,6 +413,7 @@ describe("v0.16.0-beta.37 SuperBot audit regression fixes (Bugs #1-#6)", () => {
       turnProgress: makeTurnProgress(),
       collectedToolItems: [],
     });
+    expect(failedEditOutcome.status).toBe("no_changes");
     // Review Finding #6: concrete file-edit request + ui_references without file edits MUST stay edit/no_changes
     const concreteFileWithUi = buildPersistedTurnOutcome({
       aborted: false,
