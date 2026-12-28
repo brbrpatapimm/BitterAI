@@ -35,7 +35,8 @@ For the native desktop shell (`src-tauri/`), install the Rust toolchain and run 
 - **Checkpointed file edits and rollback:** Writes files atomically with SHA verification, conflict detection, and per-turn checkpoints you can preview and undo.
 - **Local code indexing:** Builds an incremental SQLite code graph with TypeScript diagnostics and optional language server presets for Python (`basedpyright-langserver`, `pyright-langserver`, `ruff`), Rust (`rust-analyzer`), and Go (`gopls`).
 - **Pre-completion checks:** Enforces loop guards, explicit user edit constraints, and verification runs before marking coding work complete.
-- **Multi-provider and MCP routing:** Connects to local CLI agents (Antigravity, Codex, Claude), OpenAI-compatible gateways, and MCP tool servers from one workspace.
+- **Multi-provider, MCP, and OAuth routing:** Connects to local CLI agents (Antigravity, Codex, Claude), OpenAI-compatible gateways, and MCP tool servers from one workspace. Built-in OAuth 2.0 (PKCE S256, dynamic registration, auto-refresh) stores tokens in an encrypted local vault (`AES-256-GCM`) and opens an in-app sign-in window on desktop.
+- **Auto-synced session memory:** Keeps a per-conversation `memory.md` updated from modified files, passing checks, and explicit user preferences so context carries across turns without manual notes.
 
 ## Verification
 
@@ -51,7 +52,7 @@ npm run eval:initiative     # Initiative & prompt-hygiene checks
 
 ## Limitations
 
-- Desktop builds (`NSIS` installer) and OS automation target Windows x64.
+- Desktop builds (`NSIS` installer), OS automation, and the in-app OAuth sign-in window target Windows x64; outside the desktop shell, OAuth sign-in falls back to a browser popup.
 - Direct local filesystem edits and CLI/MCP execution require the desktop runtime; browser-only sessions do not mutate host workspaces.
 - Code graph, semantic search, and session memory require Node.js with built-in `node:sqlite` and degrade gracefully when unavailable.
 

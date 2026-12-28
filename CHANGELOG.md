@@ -1,5 +1,89 @@
 # Changelog
 
+## [Unreleased]
+
+### Added
+- Universal OAuth 2.0 engine (`lib/oauth/`) with RFC 9728 protected resource discovery, RFC 8414/OIDC discovery, RFC 7591 dynamic client registration, PKCE S256, single-flight token refresh, and an `AES-256-GCM` encrypted local vault (#215).
+- Five local-desktop-gated API routes under `/api/oauth/{discover,start,callback,status,disconnect}` with CSRF origin checks, SSRF/redirect guards, and XSS-safe callback responses (#215).
+- Tauri v2 in-app WebView2 browser window (`src-tauri/src/browser.rs`) for OAuth sign-in with navigation scheme guards, auto-close on callback, hide-to-tray cleanup, and popup fallback (#215).
+- MCP OAuth integration with same-origin Bearer injection, `401` auto-refresh retry, generation-tracked tool cache invalidation, and the `propose_connection` agent tool (#215).
+- Brand-aware chat sign-in cards (`oauth-connection-card.tsx`), manual OAuth fallback form, and the OAuth vault panel (`oauth-vault-section.tsx`) inside Extensions (#215).
+
+### Fixed
+- Auto-synced per-conversation `memory.md` from modified files, passing check/lint/build/commit commands, and natural skill or language preferences while blocking empty/skipped verification bypasses, quoted-command false positives, and >10 file count regressions (#212, #215).
+- Aligned `windowKey` between `openInAppBrowser` and `closeInAppBrowser` in `lib/tauri.ts` so windows with colons or special characters close reliably (#215).
+
+## [0.16.0-beta.36] - 2026-12-28
+
+### Added
+- Transactional SQLite per-conversation session memory (`memory.md`) with Artifacts editor, race-safe `/api/docs` hook, zero-LLM post-turn capture, bounded untrusted recall projector, lifecycle cleanup/undo tests, and SM07 metrics suite (#197, #198, #199, #200, #201, #202, #203, #204).
+- Unified deterministic instruction state reducer, semantic constraint parsing with exceptions, informal Indonesian normalization, holdout suite, and non-path constraint scoping (#186, #187, #188, #192).
+- Gated R1 hybrid concept retrieval, R2 interface, and 60-query benchmark (#191).
+- Codex app-server daemon and Claude `stream-json` bridge for CLI providers (#207).
+- Trigger slash commands anywhere in the composer input (#209).
+
+### Changed
+- Enabled session memory and R1 hybrid retrieval by default (opt-out with `=0`) (#205).
+- Applied `simply` rules across `README.md`, `CONTRIBUTING.md`, `docs/ARCHITECTURE.md`, and package metadata (#210).
+
+### Fixed
+- Enforced session provider policy and verified turn receipts before lesson extraction and learning (#185, #190).
+- Unified memory conflict resolution, atomic corrections, and late-write guards (#189).
+- Isolated skill, auto-distill, and preview writes under `BITTER_DATA_DIR` (#193).
+- Persisted compaction boundaries across turns and deduplicated corrections (#194).
+- Emitted a single structured `tool_call` status per invocation (#195).
+- Vertically centered the empty New Conversation state (#196).
+- Fixed instruction false-blocks, `/goal` list misclassification, `ask_user`, precision guard for style prohibitions, `/goal` autonomy, reminder guards, and desktop 500 error hardening (#206, #208, #209, #211).
+
+## [0.16.0-beta.35] - 2026-12-27
+
+### Fixed
+- Hardened tool argument parsing, stacked chat messages, Gradle verification, and secret masking.
+
+## [0.16.0-beta.34] - 2026-12-27
+
+### Fixed
+- Cycle 2 smoke hardening across turn outcomes, previews, and tool execution.
+
+## [0.16.0-beta.33] - 2026-12-27
+
+### Fixed
+- Cycle 1 smoke hardening across stream guards, tool dispatch, and runtime guards (#184).
+
+## [0.16.0-beta.32] - 2026-12-27
+
+### Added
+- Floating Overview card layout (#183).
+
+### Fixed
+- Resolved nine Smoke100 root-cause bugs (#183).
+
+## [0.16.0-beta.31] - 2026-12-27
+
+### Fixed
+- Reset the loop breaker per segment and gated micro-compaction (#182).
+
+## [0.16.0-beta.30] - 2026-12-27
+
+### Fixed
+- Improved continuous `/goal` UX, completion detection, session sync, and XML path sanitization (#181).
+
+## [0.16.0-beta.29] - 2026-12-27
+
+### Added
+- Added file download, Explorer reveal, relative links, and a scroll-to-bottom anchor in chat (#180).
+
+## [0.16.0-beta.28] - 2026-12-26
+
+### Added
+- Applied the 05B Clean Fraction overview design and dynamic session docs (#179).
+
+## [0.16.0-beta.27] - 2026-12-26
+
+### Fixed
+- Stopped the editor review panel from auto-opening after AI replies (#177).
+- Stripped leaked `USER_REQUEST` and `ADDITIONAL_METADATA` tags in `stream-guard` (#176).
+
 ## v0.16.0-beta.26 — Round 2 Smoke50 Fix: Mid-Stream Code/Tool Fence Monologue Guard
 
 - **Leaked Prompt Envelope Strip (User-Reported Bug):** Added `<additional_metadata>`, `<system_message>`, `<ephemeral_message>` block stripping and stray `</?user_request>` tag removal across `StreamSanitizer`, `sanitizeHistoryAssistantText`, and `stripMetaSelfTalk` (`lib/stream-guard/types.ts`, `lib/stream-guard/sanitizer.ts`) with chunk-boundary partial prefix holdback.
@@ -167,7 +251,7 @@
 
 ## v0.16.0-beta.5 — Joined Workspace Shell & Clean Sidebar Tree
 
-- Joined titlebar and sidebar into one seamless shell and fused chat and overview panels across a 1px divider (#42).
+- Joined titlebar and sidebar into one continuous shell and fused chat and overview panels across a 1px divider (#42).
 - Fixed sidebar workspace action buttons shifting horizontally when expanding or collapsing sessions (#42).
 - Removed redundant chevron and chat bubble icons from sidebar workspace items for cleaner alignment (#42).
 
@@ -181,7 +265,7 @@
 
 ## v0.16.0-beta.3 — Quiet Floating Sheet, Spacious Files & Interactive Terminal
 
-- Rebuilt the Open Editor right panel as a floating rounded sheet (`03 · Quiet Floating Sheet`) with a seamless `Overview` header, compact collapsible `Activity`, soft count pills, and no duplicate action buttons (#38).
+- Rebuilt the Open Editor right panel as a floating rounded sheet (`03 · Quiet Floating Sheet`) with a clean `Overview` header, compact collapsible `Activity`, soft count pills, and no duplicate action buttons (#38).
 - Made `Files` spacious by auto-widening the panel for editor views and switching narrow widths to full-width Explorer / Editor navigation (#38).
 - Enabled direct interactive typing inside `Terminal` (`xterm.js` blinking cursor, live prompt, command history, editing keys, `Ctrl+C`, `Ctrl+L`, `clear`) without a separate bottom form input (#38).
 
@@ -246,7 +330,7 @@
 
 ## v0.4.1 — Zenitsu Ronin Kasa Compact Splash (#1) & 37° Katana Blade-Split Finale
 
-- **Zenitsu *Hekireki Issen* Ronin Kasa Compact Splash (`src-tauri/dist-splash/index.html`, `src-tauri/tauri.conf.json`, `src-tauri/src/main.rs`, `components/app/bitter-loading-screen.tsx`, `components/app/workspace-shell.tsx`)**: Replaced the obsidian flame emblem with Bitter AI's bespoke Ufotable-inspired Dark Seinen Pure Obsidian Silver **Ronin Kasa** in the compact **`364×168px`** horizontal splash (`396×200` transparent frameless Tauri window with full blade-split room), composited seamlessly onto `#0F0F11` with layered **Whispering Silver Ki Aura**, living eye & *koiguchi* star-glints, and **`#3 Razor Comet Filament + %`**.
+- **Zenitsu *Hekireki Issen* Ronin Kasa Compact Splash (`src-tauri/dist-splash/index.html`, `src-tauri/tauri.conf.json`, `src-tauri/src/main.rs`, `components/app/bitter-loading-screen.tsx`, `components/app/workspace-shell.tsx`)**: Replaced the obsidian flame emblem with Bitter AI's custom Ufotable-inspired Dark Seinen Pure Obsidian Silver **Ronin Kasa** in the compact **`364×168px`** horizontal splash (`396×200` transparent frameless Tauri window with full blade-split room), composited cleanly onto `#0F0F11` with layered **Whispering Silver Ki Aura**, living eye & *koiguchi* star-glints, and **`#3 Razor Comet Filament + %`**.
 - **Synchronized 37° Katana Slash & Blade-Split Workspace Handoff**: Holds the coiled *Hekireki Issen* stance while the real workspace mounts silently inside hidden `main` (`>= 2180ms`), then triggers the **820ms Sakuga Finale** (`~3.0s` total) — coil anticipation → 50ms Ufotable 1-Frame Impact Flash → explosive lunge into the matched *Zanshin* 37° keyframe with afterimages → luminous **37° Goresan Pedang** + sparks → precision **37° Blade-Split** parting the splash card straight into the live workspace.
 
 ---
@@ -275,7 +359,7 @@
 
 ## v0.3.7 — Obsidian Claw Loading Screen, Zero-Thrash Compaction, Web & Read Caps & Abort Kill
 
-- **New 3-Second Login-Matched Obsidian Card Loading Screen (`components/app/bitter-loading-screen.tsx`, `app/app/loading.tsx`, `components/app/workspace-shell.tsx`, `app/globals.css`, `src-tauri/src/main.rs`)**: Completely replaced the legacy `SidebarSkeleton` + `InboxSkeleton` loading screen with a bespoke Login-Matched Obsidian Card featuring the 4×-detail animated **Katana Obsidian Claw** emblem (28 coordinated micro-layers + Bitter 37° twin claws & brushed-titanium fangs) and a **SteveBloX/wise-moose-53** rounded pill progress loader. Mounts and loads the real workspace & live model catalog behind the overlay, holds cleanly for 3.0s (or until workspace readiness completes), and dissolves smoothly straight into the live workspace with zero skeleton flash.
+- **New 3-Second Login-Matched Obsidian Card Loading Screen (`components/app/bitter-loading-screen.tsx`, `app/app/loading.tsx`, `components/app/workspace-shell.tsx`, `app/globals.css`, `src-tauri/src/main.rs`)**: Completely replaced the legacy `SidebarSkeleton` + `InboxSkeleton` loading screen with a custom Login-Matched Obsidian Card featuring the 4×-detail animated **Katana Obsidian Claw** emblem (28 coordinated micro-layers + Bitter 37° twin claws & brushed-titanium fangs) and a **SteveBloX/wise-moose-53** rounded pill progress loader. Mounts and loads the real workspace & live model catalog behind the overlay, holds cleanly for 3.0s (or until workspace readiness completes), and dissolves smoothly straight into the live workspace with zero skeleton flash.
 - **Per-File Read Cap & Read-Only Shell Accounting (`lib/bitter-guards.ts`, `lib/swe-diagnostics.ts`)**: Hard-caps repeated `read_file` paging on the same file (`4` slices for temp/log dumps, `6` for source files) with immediate redirect to `search_code`, ensures read-only `run_command` inspections (`javap`, `Get-ChildItem`, `Get-CimInstance`, `reg query`) never reset the exploration budget, and uses head+tail action fingerprints in `SemanticStuckDetector` so distinct long PowerShell scripts sharing boilerplate headers never false-trigger `oscillation_ab_loop`.
 - **Web Research Budget & Exact Deduplication (`lib/bitter-guards.ts`, `app/api/chat/route.ts`)**: Deduplicates identical `web_search`/`scrape_url` calls (`ALREADY_IN_CONTEXT`), adds a soft synthesis nudge at 8 web calls on standard Q&A turns, and enforces a hard per-turn web research cap (`12` standard / `28` deep research) — eliminating 40-call / 100s web-lookup spirals.
 - **Anti-Thrashing Context Compaction (`lib/context-compactor.ts`, `app/api/chat/route.ts`)**: Tier-1 micro-compaction now compacts stale `exitCode === 0` bulky `run_command` dumps while preserving head+tail snippets and keeping failing `exitCode !== 0` errors untouched; Tier-2 semantic auto-compaction trims oversized tail payloads below budget, enforces a 5-step cooldown (unless >1.35x hard ceiling), preserves command findings in deterministic summaries, and only resets the stateful ACP session when >=2 groups and >=15% chars were saved.
