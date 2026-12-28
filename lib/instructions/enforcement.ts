@@ -84,7 +84,7 @@ export function isReadOnlyInstructionState(state: UnifiedInstructionState | unde
   return state.activeConstraints.some(
     (c) =>
       c.effect === "deny" &&
-      (c.action === "edit" || c.action === "other") &&
+      c.action === "edit" &&
       c.target?.type === "workspace" &&
       c.target.key === "*"
   );
@@ -136,7 +136,12 @@ function checkPathMutation(
   for (const c of state.activeConstraints) {
     if (c.effect !== "deny") continue;
     const ruleAction = c.action ?? "other";
-    const actionMatches = ruleAction === action || ruleAction === "other";
+    const isWorkspaceWildcard = c.target?.type === "workspace" && c.target.key === "*";
+    // Precision Guard: untyped conversational/style rules (`action: "other"` on `workspace:*`)
+    // are prompt guidelines only and never hard-block workspace file mutations.
+    const actionMatches = isWorkspaceWildcard
+      ? ruleAction === action
+      : ruleAction === action || ruleAction === "other";
     if (!actionMatches) continue;
     if (c.target && targetMatchesRule(relPath, c.target.type, c.target.key)) {
       return {
@@ -217,7 +222,7 @@ export function evaluateToolCallAgainstInstructions(params: {
     if (!cmd) return { allowed: true };
     if (MUTATING_SHELL_PUSH_RE.test(cmd)) {
       const pushDeny = state.activeConstraints.find(
-        (c) => c.effect === "deny" && (c.action === "push" || (c.action === "other" && c.target?.key === "*"))
+        (c) => c.effect === "deny" && c.action === "push"
       );
       if (pushDeny) {
         return {
