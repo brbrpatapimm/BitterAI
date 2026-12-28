@@ -284,7 +284,10 @@ describe("SLC-07 (P5): hybrid retrieval R0 vs R1 evaluation, R2 interface contra
       expect(mockProvider.dimensions).toBe(2);
       expect(cosineSimilarity([1, 0], [1, 0])).toBeCloseTo(1);
       expect(reciprocalRankFuse([{ items: [] }])).toEqual([]);
+      expect(isHybridRetrievalEnabled()).toBe(true);
+      process.env.BITTER_HYBRID_RETRIEVAL = "0";
       expect(isHybridRetrievalEnabled()).toBe(false);
+      delete process.env.BITTER_HYBRID_RETRIEVAL;
     } finally {
       closeMemoryIndexDb(tmpDir);
       try { fs.rmSync(tmpDir, { recursive: true, force: true }); } catch { /* Windows WAL */ }
