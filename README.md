@@ -4,45 +4,56 @@
 
 # Bitter AI
 
-Autonomous AI coding desktop agent for Windows, built with Next.js 15, TypeScript, and Tauri v2.
+A Windows desktop coding agent that edits repositories safely, indexes code locally with SQLite, and runs verification checks before finishing.
 
-[![Release](https://img.shields.io/github/v/release/brbrpatapimm/bitter-ai?style=flat-square&color=111114&labelColor=26262b)](https://github.com/brbrpatapimm/bitter-ai/releases/latest)
-[![Platform](https://img.shields.io/badge/platform-Windows%20x64-111114?style=flat-square&labelColor=26262b)](https://github.com/brbrpatapimm/bitter-ai/releases/latest)
-[![CI](https://img.shields.io/github/actions/workflow/status/brbrpatapimm/bitter-ai/ci.yml?branch=main&style=flat-square&label=CI)](https://github.com/brbrpatapimm/bitter-ai/actions)
+<a href="https://github.com/brbrpatapimm/BitterAI/releases/latest"><img src="https://img.shields.io/github/v/release/brbrpatapimm/BitterAI?style=flat-square&color=111114&labelColor=26262b" alt="Release" /></a>
+<a href="https://github.com/brbrpatapimm/BitterAI/releases/latest"><img src="https://img.shields.io/badge/platform-Windows%20x64-111114?style=flat-square&labelColor=26262b" alt="Platform" /></a>
+<a href="https://github.com/brbrpatapimm/BitterAI/actions"><img src="https://img.shields.io/github/actions/workflow/status/brbrpatapimm/BitterAI/ci.yml?branch=main&style=flat-square&label=CI" alt="CI" /></a>
 
-[Download](https://github.com/brbrpatapimm/bitter-ai/releases/latest) · [Changelog](./CHANGELOG.md) · [Issues](https://github.com/brbrpatapimm/bitter-ai/issues)
+[Download](https://github.com/brbrpatapimm/BitterAI/releases/latest) · [Changelog](./CHANGELOG.md) · [Issues](https://github.com/brbrpatapimm/BitterAI/issues)
 
 </div>
 
----
+## Quick Start
 
-## Core Architecture
-
-- **Checkpointed Editing & Undo:** Atomic file writes with SHA verification, conflict detection, and rollback checkpoints.
-- **Code Intelligence & Multi-Language LSP:** Incremental SQLite code graph (`lib/code-graph/`), TypeScript Language Service, and stdio LSP presets for Python (`basedpyright-langserver`, `pyright-langserver`, `ruff`), Rust (`rust-analyzer`), and Go (`gopls`).
-- **Safety & Harness Guards:** Mode-aware loop guards, 3-zone prefix-cache prompt builder, swallowed-error telemetry (`/api/doctor`), T1–T4 tool risk tiers with taint tracking, and candidate-gated auto-distilled skills.
-- **Multi-Agent & Routing:** Parallel sub-agents with provider concurrency caps, worktree-isolated patch tournaments, and flexible multi-provider routing (native JSON default, XML bridge for CLI daemons).
-
-## Quick Development
+Download the Windows installer from [Releases](https://github.com/brbrpatapimm/BitterAI/releases/latest), or run from source on Windows with Node.js 26:
 
 ```powershell
+git clone https://github.com/brbrpatapimm/BitterAI.git
+cd BitterAI
+Copy-Item .env.example .env.local
 npm ci
+npm --prefix packages/cli ci
+npm run build:cli
 npm run dev
 ```
 
-## Verification & Eval Gates
+For the native desktop shell (`src-tauri/`), install the Rust toolchain and run `npm run tauri:dev`. See [Contributing](./CONTRIBUTING.md) for environment notes.
+
+## What It Does
+
+- **Checkpointed file edits and rollback:** Writes files atomically with SHA verification, conflict detection, and per-turn checkpoints you can preview and undo.
+- **Local code indexing:** Builds an incremental SQLite code graph with TypeScript diagnostics and optional language server presets for Python (`basedpyright-langserver`, `pyright-langserver`, `ruff`), Rust (`rust-analyzer`), and Go (`gopls`).
+- **Pre-completion checks:** Enforces loop guards, explicit user edit constraints, and verification runs before marking coding work complete.
+- **Multi-provider and MCP routing:** Connects to local CLI agents (Antigravity, Codex, Claude), OpenAI-compatible gateways, and MCP tool servers from one workspace.
+
+## Verification
 
 ```powershell
 npm run lint
-npx next typegen; npx tsc --noEmit
-npm test                    # Core suite + static guards (bare catches, @ts-ignore, layer boundaries)
-npm run test:unit           # Full Vitest unit & integration suite
-npm run eval:arena          # 90 deterministic harness scenarios
-npm run test:optimizer      # 28 token-optimizer profile scenarios
-npm run eval:initiative     # 15 initiative & prompt-hygiene checks
-npm run build:sdk
-npm run build:cli
+npm exec -- next typegen; npm exec -- tsc --noEmit
+npm test                    # Core regression suite + static hygiene guards
+npm run test:unit           # Full Vitest suite
+npm run eval:arena          # Deterministic harness scenarios
+npm run test:optimizer      # Token-optimizer profile checks
+npm run eval:initiative     # Initiative & prompt-hygiene checks
 ```
+
+## Limitations
+
+- Desktop builds (`NSIS` installer) and OS automation target Windows x64.
+- Direct local filesystem edits and CLI/MCP execution require the desktop runtime; browser-only sessions do not mutate host workspaces.
+- Code graph, semantic search, and session memory require Node.js with built-in `node:sqlite` and degrade gracefully when unavailable.
 
 ## Documentation
 
@@ -53,4 +64,7 @@ npm run build:cli
 - [Contributing](./CONTRIBUTING.md)
 - [Security](./SECURITY.md)
 - [Benchmarks](./docs/benchmarks/v0.15.0-comparison.md)
-- [License](./LICENSE)
+
+## License
+
+[MIT](./LICENSE)

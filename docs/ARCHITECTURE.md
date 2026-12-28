@@ -1,4 +1,4 @@
-# Bitter AI — Architecture Overview
+# Bitter AI Architecture Overview
 
 Bitter AI is a Windows desktop AI coding agent built on **Next.js 15 (App Router)**, **React 19**, **TypeScript (strict)**, **Tauri v2 (Rust)**, **SQLite WAL (`node:sqlite`)**, and a multi-provider gateway supporting **FreeLLMAPI**, **Antigravity ACP / CLI**, cloud APIs, and custom OpenAI-compatible endpoints.
 
@@ -11,7 +11,7 @@ Modular monolith organized by feature/domain boundaries:
 
 ## Modularized Domains
 
-### 1. Workflow Engine (`lib/workflow/` + facade `lib/workflow-orchestrator.ts`) — *Completed in Phase 1*
+### 1. Workflow Engine (`lib/workflow/` + facade `lib/workflow-orchestrator.ts`, Phase 1)
 Public imports remain backward-compatible via `@/lib/workflow-orchestrator` (`24` logical LOC facade).
 
 ```text
@@ -49,7 +49,7 @@ lib/workflow/
 - **Unidirectional DAG:** `types` → `registry`/`presets`/`parsers`/`git` → `stages` → `runners` → `orchestrator` → `workflow-orchestrator.ts` facade. Zero circular imports.
 - **Server-Only Isolation:** All stateful/Node workflow modules retain `import "server-only";`, while pure modules (`types.ts`, `presets.ts`, `parsers/*`) remain cleanly unit-testable.
 
-### 2. Shared Model Selector (`components/app/model-selector/`) — *Completed in Phase 2*
+### 2. Shared Model Selector (`components/app/model-selector/`, Phase 2)
 Extracted from `components/app/chat-pane.tsx` (`-290` logical LOC) so both `ChatPane` and `AgentsPane` share a dedicated UI module (`AgentsPane` no longer imports from `chat-pane.tsx`; `chat-pane.tsx` keeps a backward-compatible `export { ModelSelector }` re-export).
 
 ```text
@@ -60,7 +60,7 @@ components/app/model-selector/
 └── model-selector.tsx        # Public ModelSelector dropdown presets + gateways + footer actions (148 log LOC)
 ```
 
-### 3. Settings UI & Persistence (`components/app/settings/` + shell `components/app/settings-dialog.tsx`) — *Completed in Phase 2*
+### 3. Settings UI & Persistence (`components/app/settings/` + shell `components/app/settings-dialog.tsx`, Phase 2)
 Decomposed `components/app/settings-dialog.tsx` from `2,647` logical LOC into a `183` logical LOC shell (`SettingsDialog`, re-exporting `SettingsTab` and `MonitorSettingsState`), 6 focused domain hooks, and 16 cohesive UI/type modules (avg `146` logical LOC/file, 0 lint warnings, 0 circular imports):
 
 ```text
@@ -94,36 +94,36 @@ components/app/settings/
 - **Fast Unit & UI Suite:** `npm run test:unit` (`vitest.config.mts`, Node default + per-file `// @vitest-environment jsdom` with Vite 8 Oxc automatic JSX & `@testing-library/react`, `tests/**/*.test.{ts,tsx}`).
 - **Incremental ESLint Guardrails (`eslint.config.mjs`):** `max-lines` (300 logical LOC), `max-depth` (4), `max-params` (5), and `complexity` (20) enforced on all modularized domains (`lib/workflow/**/*.ts`, `components/app/model-selector/**/*.{ts,tsx}`, `components/app/settings/**/*.{ts,tsx}`, `components/app/settings-dialog.tsx`, `lib/lsp-types.ts`, `lib/providers/**/*.ts`, `lib/browser/**/*.ts`, `lib/automation/**/*.ts`, `lib/code-graph/**/*.ts`, plus all compatibility facades), expanded phase-by-phase with 0 errors and 0 warnings.
 
-### 4. Providers & OAuth/CLI Hub (`lib/providers/` + facade `lib/providers-hub.ts`) — *Completed in Phase 3*
+### 4. Providers & OAuth/CLI Hub (`lib/providers/` + facade `lib/providers-hub.ts`, Phase 3)
 Decomposed `lib/providers-hub.ts` (`3,420` phys / `3,158` log LOC) into `19` focused modules (`avg 184` log LOC/file) behind a `60` log LOC compatibility facade (`@/lib/providers-hub`).
-- **Single Runtime Owner:** `lib/providers/runtime.ts` owns `globalThis.__bitterProviderOAuthPending`, `globalThis.__bitterAgyLoginState`, `versionCache`, `agyModelsCache`, and `agyModelsInFlight` — keeping `runtime ← status ← agy-auth` strictly acyclic.
+- **Single Runtime Owner:** `lib/providers/runtime.ts` owns `globalThis.__bitterProviderOAuthPending`, `globalThis.__bitterAgyLoginState`, `versionCache`, `agyModelsCache`, and `agyModelsInFlight`, keeping `runtime <- status <- agy-auth` strictly acyclic.
 - **Modules:** `types.ts`, `catalog-featured.ts`, `catalog-more.ts`, `catalog.ts`, `runtime.ts`, `store.ts`, `cli-env.ts`, `agy-models.ts`, `agy-auth.ts`, `status-helpers.ts`, `status.ts`, `management.ts`, `management-env.ts`, `local-import.ts`, `cli-install.ts`, `oauth-copilot.ts`, `oauth-browser.ts`, `oauth-openrouter.ts`, `cli-models.ts`.
 
-### 5. Browser Background Control CDP (`lib/browser/` + facade `lib/browser-cdp.ts`) — *Completed in Phase 3*
+### 5. Browser Background Control CDP (`lib/browser/` + facade `lib/browser-cdp.ts`, Phase 3)
 Decomposed `lib/browser-cdp.ts` (`3,341` phys / `2,951` log LOC) into `17` focused modules (`avg 183` log LOC/file) behind a `44` log LOC compatibility facade (`@/lib/browser-cdp`).
-- **Single Pool Owner:** `lib/browser/pool.ts` owns `globalThis.__bitterCdpPool` and `globalThis.__bitterCdpTabsCache` via the `CdpPoolSession` contract in `types.ts` — keeping `types ← pool ← session` strictly acyclic.
+- **Single Pool Owner:** `lib/browser/pool.ts` owns `globalThis.__bitterCdpPool` and `globalThis.__bitterCdpTabsCache` via the `CdpPoolSession` contract in `types.ts`, keeping `types <- pool <- session` strictly acyclic.
 - **Modules:** `types.ts`, `pool.ts`, `session.ts`, `navigation.ts`, `youtube.ts`, `dom-actions.ts`, `dom-input.ts`, `dom-inspect.ts`, `batch.ts`, `whatsapp-matching.ts`, `whatsapp-scripts.ts`, `whatsapp-send.ts`, `google-forms.ts`, `page-extract-script.ts`, `page-extract.ts`, `page-health.ts`, `launcher.ts`.
 
-### 6. Desktop Automation & Fast-Path (`lib/automation/` + facade `lib/app-automation.ts`) — *Completed in Phase 3*
+### 6. Desktop Automation & Fast-Path (`lib/automation/` + facade `lib/app-automation.ts`, Phase 3)
 Decomposed `lib/app-automation.ts` (`3,179` phys / `2,910` log LOC) into `18` focused modules (`avg 170` log LOC/file) behind a `27` log LOC compatibility facade (`@/lib/app-automation`).
 - **Single Worker Owner:** `lib/automation/ps-worker.ts` owns `globalThis.__bitterAppPsWorker` (warm STA PowerShell worker, idle timer, serialized command queue).
 - **Modules:** `types.ts`, `safety.ts`, `intent.ts`, `ps-script-interop-core.ts`, `ps-script-interop-input.ts`, `ps-script-helpers.ts`, `ps-script-inspect.ts`, `ps-script-capture.ts`, `ps-script-control-mouse.ts`, `ps-script-control-sequence.ts`, `ps-script-control-apps.ts`, `ps-script-control-window.ts`, `ps-script-builder.ts`, `ps-worker.ts`, `uia-tabs.ts`, `cdp-dispatch.ts`, `control.ts`, `fast-path.ts`.
 
-### 7. SQLite AST Code Graph (`lib/code-graph/` + facade `lib/code-graph.ts`) — *Completed in Phase 3*
+### 7. SQLite AST Code Graph (`lib/code-graph/` + facade `lib/code-graph.ts`, Phase 3)
 Decomposed `lib/code-graph.ts` (`1,763` phys / `1,589` log LOC) into `8` focused modules (`avg 214` log LOC/file) behind a `13` log LOC compatibility facade (`@/lib/code-graph`).
 - **Single SQLite Pool Owner:** `lib/code-graph/db.ts` owns `globalThis.__bitterCodeGraphDbs` (LRU cap `MAX_OPEN_CODE_GRAPH_DBS = 8`, `PRAGMA journal_size_limit = 8388608`, `PRAGMA wal_checkpoint(TRUNCATE)` on eviction/close) and `globalThis.__bitterCodeGraphLastSync`.
 - **Modules:** `types.ts`, `db.ts`, `scanner.ts`, `parser-ts.ts`, `parser-structural.ts`, `indexer.ts`, `queries.ts`, `repo-map.ts`.
 
-### 8. LSP Shared Types (`lib/lsp-types.ts`) — *Completed in Phase 3*
+### 8. LSP Shared Types (`lib/lsp-types.ts`, Phase 3)
 Extracted `DiagnosticItem` and `FileDiagnosticsResult` into `lib/lsp-types.ts` (`16` log LOC), breaking the last circular import in the repository (`lib/lsp-diagnostics.ts <-> lib/lsp-engine.ts`). **Total circular imports across codebase: `0`.**
 
-### 9. Chat UI (`components/app/chat/`) — *Completed in Phase 4*
+### 9. Chat UI (`components/app/chat/`, Phase 4)
 
 `ChatPane` is a 103-logical-line layout shell and retains its `ModelSelector` re-export. The inbox, header, composer, and message feed own their presentation. Memoized `MessageList` and `MessageItem` isolate message rendering from draft changes and stream deltas, while `LiveAssistantMessage` renders the current turn.
 
 `useChatScroll` owns the scroll handle, minimap state, and reveal handoff. `useChatComposer` coordinates draft input, attachments, slash and mention autocomplete, and Prompt Queue controls. The Vitest characterization suite and the Playwright streaming-and-queue scenario exercise the composed chat UI.
 
-### 10. Workspace Shell (`components/app/shell/`) — *Completed in Phase 5*
+### 10. Workspace Shell (`components/app/shell/`, Phase 5)
 
 `WorkspaceShell` composes the titlebar, settings, resizable panels, command palette, and boot screen. Workspace and conversation hooks own their state and mutations. Desktop integration, file and terminal actions, model preferences, update checks, keyboard shortcuts, and background activity each have a dedicated owner.
 
@@ -131,7 +131,7 @@ Extracted `DiagnosticItem` and `FileDiagnosticsResult` into `lib/lsp-types.ts` (
 - `use-prompt-queue-runner.ts` owns prompt queue edits, desktop persistence, and dispatch. A turn must complete normally to dispatch the next FIFO item automatically. Manual resume and send-now actions use the same queue state.
 - `workspace-panels.tsx` retains deterministic panel IDs and keeps the workspace mounted while settings are open. The stream state and overview retain separate signatures for streaming conversation IDs and other conversations’ running subagents.
 
-### 11. Chat Execution Engine (`lib/chat/`) — *Completed in Phase 6*
+### 11. Chat Execution Engine (`lib/chat/`, Phase 6)
 
 `app/api/chat/route.ts` authenticates the caller, validates the request, prepares the turn, and opens the SSE response. `prepare-chat-turn.ts` assembles the workspace, conversation, model selection, tools, static instructions, and dynamic user context. The workspace and conversation lookups retain their user scoping.
 
