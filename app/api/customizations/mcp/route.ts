@@ -22,7 +22,7 @@ import {
   invalidateMcpToolsCache,
 } from "@/lib/mcp-client";
 import { resolveGitHubAvatarUrl } from "@/lib/marketplace";
-import { deriveBrandIconUrl } from "@/lib/oauth";
+import { deriveBrandIconUrl, validateOAuthUrl } from "@/lib/oauth";
 import { BITTER_MCP_TOOLS } from "@/lib/mcp-server/tool-definitions";
 
 export const runtime = "nodejs";
@@ -199,6 +199,33 @@ export async function POST(request: Request) {
       }
     }
 
+    const nextHeaders =
+      data.headers !== undefined
+        ? mergeSecrets(data.headers, existing?.headers)
+        : destinationUnchanged
+          ? existing?.headers
+          : undefined;
+    const nextEnv =
+      data.env !== undefined
+        ? mergeSecrets(data.env, existing?.env)
+        : destinationUnchanged
+          ? existing?.env
+          : undefined;
+
+    let resolvedAvatarUrl: string | undefined = existing?.avatarUrl;
+    if (data.avatarUrl !== undefined) {
+      const trimmedAvatar = data.avatarUrl.trim();
+      if (!trimmedAvatar) {
+        resolvedAvatarUrl = undefined;
+      } else {
+        const avatarCheck = validateOAuthUrl(trimmedAvatar, { allowLoopbackHttp: false });
+        resolvedAvatarUrl =
+          avatarCheck.ok && avatarCheck.url && avatarCheck.url.protocol === "https:"
+            ? avatarCheck.url.toString()
+            : existing?.avatarUrl;
+      }
+    }
+
     const nextServer: McpServerConfig = {
       id,
       name: data.name.trim(),
@@ -207,21 +234,24 @@ export async function POST(request: Request) {
         ? {
             command: nextCommand,
             args: nextArgs,
-            env: mergeSecrets(data.env, existing?.env),
+            env: nextEnv,
           }
         : {
             url: nextUrl,
-            headers: mergeSecrets(data.headers, existing?.headers),
+            headers: nextHeaders,
           }),
+      ...(destinationUnchanged && existing?.auth ? { auth: existing.auth } : {}),
       enabled: data.enabled ?? existing?.enabled ?? true,
       source: existing?.source ?? "bitter",
       ...(existing?.importedFrom ? { importedFrom: existing.importedFrom } : {}),
-      ...(data.description ? { description: data.description } : {}),
-      ...((data.avatarUrl && /^https:\/\//i.test(data.avatarUrl.trim())
-        ? { avatarUrl: data.avatarUrl.trim() }
-        : existing?.avatarUrl
-          ? { avatarUrl: existing.avatarUrl }
-          : {})),
+      ...(data.description !== undefined
+        ? data.description
+          ? { description: data.description }
+          : {}
+        : existing?.description
+          ? { description: existing.description }
+          : {}),
+      ...(resolvedAvatarUrl ? { avatarUrl: resolvedAvatarUrl } : {}),
     };
 
     if (nextServer.transport === "stdio" && !nextServer.command) {

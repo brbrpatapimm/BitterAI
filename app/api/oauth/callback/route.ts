@@ -1,6 +1,8 @@
 import { NextResponse } from "next/server";
+import { isLocalDesktopRuntime } from "@/lib/local-fs";
 import { invalidateMcpToolsCache } from "@/lib/mcp-client";
-import { completeUniversalOAuthCallback } from "@/lib/oauth";
+import { readMcpServers } from "@/lib/mcp-store";
+import { completeUniversalOAuthCallback, normalizeResourceUrlForCompare } from "@/lib/oauth";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -14,18 +16,29 @@ function escapeHtml(raw: string): string {
     .replace(/'/g, "&#39;");
 }
 
+function serializeScriptJson(value: unknown): string {
+  return JSON.stringify(value)
+    .replace(/</g, "\\u003c")
+    .replace(/>/g, "\\u003e")
+    .replace(/&/g, "\\u0026")
+    .replace(/\u2028/g, "\\u2028")
+    .replace(/\u2029/g, "\\u2029");
+}
+
 function renderCallbackHtml(params: {
   ok: boolean;
   title: string;
   detail: string;
+  state?: string | null;
   connectionId?: string;
   brandName?: string;
 }): string {
   const accent = params.ok ? "#4cc38a" : "#e5484d";
   const badge = params.ok ? "&#10003;" : "&#10005;";
-  const payload = JSON.stringify({
+  const payload = serializeScriptJson({
     type: "bitter:oauth_complete",
     ok: params.ok,
+    state: params.state ?? null,
     connectionId: params.connectionId ?? null,
     brandName: params.brandName ?? null,
     error: params.ok ? null : params.detail,
@@ -70,9 +83,15 @@ function renderCallbackHtml(params: {
         if (window.opener && typeof window.opener.postMessage === "function") {
           window.opener.postMessage(${payload}, window.location.origin);
         }
-      } catch {}
+      } catch (_err) {
+        /* Ignore cross-origin opener messaging errors */
+      }
       setTimeout(function () {
-        try { window.close(); } catch {}
+        try {
+          window.close();
+        } catch (_err) {
+          /* Browser may restrict script-initiated window close */
+        }
       }, ${params.ok ? 900 : 2500});
     })();
   </script>
@@ -81,6 +100,13 @@ function renderCallbackHtml(params: {
 }
 
 export async function GET(request: Request) {
+  if (!isLocalDesktopRuntime()) {
+    return new NextResponse("Local desktop mode required.", {
+      status: 403,
+      headers: { "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-store" },
+    });
+  }
+
   const url = new URL(request.url);
   const code = url.searchParams.get("code");
   const state = url.searchParams.get("state");
@@ -94,8 +120,18 @@ export async function GET(request: Request) {
     errorDescription,
   });
 
-  if (result.ok && result.connection?.mcpServerId) {
-    invalidateMcpToolsCache(result.connection.mcpServerId);
+  if (result.ok && result.connection) {
+    if (result.connection.mcpServerId) {
+      invalidateMcpToolsCache(result.connection.mcpServerId);
+    }
+    const targetNorm = normalizeResourceUrlForCompare(result.connection.resourceUrl);
+    if (targetNorm) {
+      for (const srv of readMcpServers()) {
+        if (srv.transport === "http" && normalizeResourceUrlForCompare(srv.url) === targetNorm) {
+          invalidateMcpToolsCache(srv.id);
+        }
+      }
+    }
   }
 
   const html = result.ok
@@ -103,6 +139,7 @@ export async function GET(request: Request) {
         ok: true,
         title: `${result.connection?.name || "Service"} connected`,
         detail: "Credentials encrypted in your local Bitter AI vault. Closing window...",
+        state,
         connectionId: result.connection?.id,
         brandName: result.connection?.name,
       })
@@ -110,6 +147,7 @@ export async function GET(request: Request) {
         ok: false,
         title: "Sign-in could not be completed",
         detail: result.error || "OAuth authorization failed.",
+        state,
       });
 
   return new NextResponse(html, {
@@ -117,6 +155,7 @@ export async function GET(request: Request) {
     headers: {
       "Content-Type": "text/html; charset=utf-8",
       "Cache-Control": "no-store",
+      "X-Content-Type-Options": "nosniff",
     },
   });
 }

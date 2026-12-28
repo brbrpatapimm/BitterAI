@@ -46,6 +46,7 @@ async function fetchJsonSafe(
     const res = await fetchImpl(checked.url.toString(), {
       method: "GET",
       headers: { Accept: "application/json" },
+      redirect: "error",
       signal: controller.signal,
       cache: "no-store",
     });

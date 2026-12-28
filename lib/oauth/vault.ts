@@ -6,7 +6,11 @@ import { getBitterDataDir } from "@/lib/mcp-store";
 import { writeFileAtomicSync } from "@/lib/local-fs/atomic-write";
 import { readJsonFileSync } from "@/lib/local-fs/json-file";
 import { decryptSecret, encryptSecret } from "@/lib/secret-crypto";
-import { redactOAuthErrorText, validateOAuthUrl } from "./security";
+import {
+  normalizeResourceUrlForCompare,
+  redactOAuthErrorText,
+  validateOAuthUrl,
+} from "./security";
 import {
   toPublicOAuthConnection,
   type PublicOAuthConnection,
@@ -21,7 +25,10 @@ interface OAuthVaultFile {
 const REFRESH_BUFFER_MS = 90_000;
 const TOKEN_REFRESH_TIMEOUT_MS = 10_000;
 
-const refreshInFlight = new Map<string, Promise<{ ok: boolean; accessToken?: string; error?: string }>>();
+const refreshInFlight = new Map<
+  string,
+  Promise<{ ok: boolean; accessToken?: string; needsAuth?: boolean; error?: string }>
+>();
 
 export function getOAuthVaultPath(baseDataDir?: string): string {
   const dir = baseDataDir?.trim() || getBitterDataDir();
@@ -91,6 +98,19 @@ export function getOAuthConnectionByMcpServerId(
   return listOAuthConnections(baseDataDir).find((c) => c.mcpServerId === clean) ?? null;
 }
 
+export function getOAuthConnectionByResourceUrl(
+  resourceUrl: string,
+  baseDataDir?: string
+): StoredOAuthConnection | null {
+  const norm = normalizeResourceUrlForCompare(resourceUrl);
+  if (!norm) return null;
+  return (
+    listOAuthConnections(baseDataDir).find(
+      (c) => normalizeResourceUrlForCompare(c.resourceUrl) === norm
+    ) ?? null
+  );
+}
+
 function writeVault(connections: StoredOAuthConnection[], baseDataDir?: string): void {
   const payload: OAuthVaultFile = {
     version: 1,
@@ -129,17 +149,20 @@ export function deleteOAuthConnection(id: string, baseDataDir?: string): boolean
 async function performRefresh(
   conn: StoredOAuthConnection,
   options?: { baseDataDir?: string; fetchImpl?: typeof fetch }
-): Promise<{ ok: boolean; accessToken?: string; error?: string }> {
+): Promise<{ ok: boolean; accessToken?: string; needsAuth?: boolean; error?: string }> {
   if (!conn.refreshToken) {
-    upsertOAuthConnection(
-      { ...conn, status: "expired", lastError: "Token expired and no refresh token is stored." },
-      options?.baseDataDir
-    );
-    return { ok: false, error: "Token expired; sign in again." };
+    const latest = getOAuthConnection(conn.id, options?.baseDataDir);
+    if (latest) {
+      upsertOAuthConnection(
+        { ...latest, status: "expired", lastError: "Token expired and no refresh token is stored." },
+        options?.baseDataDir
+      );
+    }
+    return { ok: false, needsAuth: true, error: "Token expired; sign in again." };
   }
   const tokenCheck = validateOAuthUrl(conn.tokenEndpoint, { allowLoopbackHttp: true });
   if (!tokenCheck.ok || !tokenCheck.url) {
-    return { ok: false, error: tokenCheck.error || "Invalid token endpoint." };
+    return { ok: false, needsAuth: true, error: tokenCheck.error || "Invalid token endpoint." };
   }
 
   const fetchImpl = options?.fetchImpl ?? fetch;
@@ -162,44 +185,52 @@ async function performRefresh(
         Accept: "application/json",
       },
       body: form.toString(),
+      redirect: "error",
       signal: controller.signal,
       cache: "no-store",
     });
     const text = await res.text();
     if (!res.ok) {
       const errMsg = `Token refresh failed (${res.status}): ${redactOAuthErrorText(text)}`;
-      upsertOAuthConnection(
-        { ...conn, status: "expired", lastError: errMsg },
-        options?.baseDataDir
-      );
-      return { ok: false, error: errMsg };
+      const latest = getOAuthConnection(conn.id, options?.baseDataDir);
+      if (latest) {
+        upsertOAuthConnection(
+          { ...latest, status: "expired", lastError: errMsg },
+          options?.baseDataDir
+        );
+      }
+      return { ok: false, needsAuth: true, error: errMsg };
     }
 
     let parsed: Record<string, unknown>;
     try {
       parsed = JSON.parse(text) as Record<string, unknown>;
     } catch {
-      return { ok: false, error: "Token refresh returned invalid JSON." };
+      return { ok: false, needsAuth: true, error: "Token refresh returned invalid JSON." };
     }
     const nextAccess = typeof parsed.access_token === "string" ? parsed.access_token.trim() : "";
     if (!nextAccess) {
-      return { ok: false, error: "Token refresh response missing access_token." };
+      return { ok: false, needsAuth: true, error: "Token refresh response missing access_token." };
+    }
+    const latest = getOAuthConnection(conn.id, options?.baseDataDir);
+    if (!latest) {
+      return { ok: false, needsAuth: true, error: "Connection was disconnected." };
     }
     const nextRefresh =
       typeof parsed.refresh_token === "string" && parsed.refresh_token.trim()
         ? parsed.refresh_token.trim()
-        : conn.refreshToken;
+        : latest.refreshToken;
     const expiresIn = typeof parsed.expires_in === "number" ? parsed.expires_in : Number(parsed.expires_in);
     const expiresAt =
       Number.isFinite(expiresIn) && expiresIn > 0
         ? Date.now() + expiresIn * 1000
-        : conn.expiresAt;
+        : undefined;
     const nextScope =
-      typeof parsed.scope === "string" && parsed.scope.trim() ? parsed.scope.trim() : conn.scope;
+      typeof parsed.scope === "string" && parsed.scope.trim() ? parsed.scope.trim() : latest.scope;
 
     upsertOAuthConnection(
       {
-        ...conn,
+        ...latest,
         accessToken: nextAccess,
         refreshToken: nextRefresh,
         expiresAt,
@@ -211,8 +242,10 @@ async function performRefresh(
     );
     return { ok: true, accessToken: nextAccess };
   } catch (err) {
-    const errMsg = err instanceof Error ? err.message : "Token refresh failed.";
-    return { ok: false, error: errMsg };
+    const errMsg = redactOAuthErrorText(
+      err instanceof Error ? err.message : "Token refresh failed."
+    );
+    return { ok: false, needsAuth: true, error: errMsg };
   } finally {
     clearTimeout(timer);
   }
@@ -245,6 +278,5 @@ export async function getValidOAuthAccessToken(
     if (refreshInFlight.get(key) === task) refreshInFlight.delete(key);
   });
   refreshInFlight.set(key, task);
-  const res = await task;
-  return res.ok ? res : { ...res, needsAuth: true };
+  return await task;
 }

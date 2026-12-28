@@ -181,18 +181,38 @@ export interface OpenInAppBrowserOptions {
   height?: number;
 }
 
+function validateInAppBrowserUrl(raw: string): string | null {
+  const trimmed = (raw || "").trim();
+  if (!trimmed || trimmed.length > 2048 || /[\u0000-\u001f\u007f\s]/.test(trimmed)) return null;
+  let parsed: URL;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    return null;
+  }
+  if (parsed.username || parsed.password) return null;
+  const host = parsed.hostname.toLowerCase();
+  const isLoopback = host === "127.0.0.1" || host === "localhost" || host === "[::1]" || host === "::1";
+  if (parsed.protocol === "https:") return parsed.toString();
+  if (parsed.protocol === "http:" && isLoopback) return parsed.toString();
+  return null;
+}
+
 export async function openInAppBrowser(
   options: OpenInAppBrowserOptions
 ): Promise<{ ok: boolean; via: "tauri" | "popup" | "none" }> {
-  const trimmed = (options.url || "").trim();
-  if (!/^https?:\/\//i.test(trimmed)) return { ok: false, via: "none" };
+  const safeUrl = validateInAppBrowserUrl(options.url);
+  if (!safeUrl) return { ok: false, via: "none" };
+  const safeKey = (options.windowKey || "oauth")
+    .replace(/[^a-zA-Z0-9_-]/g, "_")
+    .slice(0, 40) || "oauth";
 
   if (isTauriDesktop()) {
     try {
       await invokeTauri<string>("open_in_app_browser", {
-        url: trimmed,
+        url: safeUrl,
         title: options.title ?? null,
-        windowKey: options.windowKey ?? "oauth",
+        windowKey: safeKey,
         width: options.width ?? 520,
         height: options.height ?? 680,
       });
@@ -208,8 +228,8 @@ export async function openInAppBrowser(
     const left = Math.max(0, Math.round(window.screenX + (window.outerWidth - w) / 2));
     const top = Math.max(0, Math.round(window.screenY + (window.outerHeight - h) / 2));
     const win = window.open(
-      trimmed,
-      `bitter_oauth_${options.windowKey || "default"}`,
+      safeUrl,
+      `bitter_oauth_${safeKey}`,
       `width=${w},height=${h},left=${left},top=${top},resizable=yes,scrollbars=yes`
     );
     return { ok: Boolean(win), via: win ? "popup" : "none" };

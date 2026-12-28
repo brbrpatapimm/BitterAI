@@ -18,7 +18,7 @@ import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { BrandAvatar } from "@/components/ui/tabler-icons";
 import { presets } from "@/lib/motion";
-import { openInAppBrowser } from "@/lib/tauri";
+import { openExternalUrl, openInAppBrowser } from "@/lib/tauri";
 import type { McpServerClient, McpStatusClient } from "./types";
 import { ToggleSwitch } from "./toggle-switch";
 
@@ -89,9 +89,27 @@ export function McpServerRow({
   onToggleEnabled,
 }: McpServerRowProps) {
   const [signingIn, setSigningIn] = React.useState(false);
+  const mountedRef = React.useRef(true);
+  const pollTimerRef = React.useRef<ReturnType<typeof setInterval> | null>(null);
+
+  const clearPoll = React.useCallback(() => {
+    if (pollTimerRef.current) {
+      clearInterval(pollTimerRef.current);
+      pollTimerRef.current = null;
+    }
+  }, []);
+
+  React.useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      clearPoll();
+    };
+  }, [clearPoll]);
 
   const handleOAuthSignIn = async () => {
     if (!server.url) return;
+    clearPoll();
     setSigningIn(true);
     try {
       const res = await fetch("/api/oauth/start", {
@@ -112,47 +130,68 @@ export function McpServerRow({
         authorizationUrl?: string;
         error?: string;
       };
+      if (!mountedRef.current) return;
       if (!data.ok || !data.authorizationUrl || !data.state) {
         toast.error(data.error || "OAuth sign-in requires manual setup in OAuth Vault below.");
         setSigningIn(false);
         return;
       }
-      await openInAppBrowser({
+      const opened = await openInAppBrowser({
         url: data.authorizationUrl,
         title: `Sign in — ${server.name}`,
         windowKey: `oauth_${server.id}`,
       });
+      if (!opened.ok) {
+        toast.warning("Popup blocked. Click Open to continue in system browser.", {
+          action: {
+            label: "Open",
+            onClick: () => void openExternalUrl(data.authorizationUrl!),
+          },
+        });
+      }
       const startedAt = Date.now();
-      const timer = setInterval(async () => {
-        if (Date.now() - startedAt > 180_000) {
-          clearInterval(timer);
-          setSigningIn(false);
+      let inFlight = false;
+      pollTimerRef.current = setInterval(async () => {
+        if (!mountedRef.current) {
+          clearPoll();
           return;
         }
+        if (Date.now() - startedAt > 180_000) {
+          clearPoll();
+          setSigningIn(false);
+          toast.error(`Sign-in timed out for ${server.name}`);
+          return;
+        }
+        if (inFlight) return;
+        inFlight = true;
         try {
           const stRes = await fetch(`/api/oauth/status?state=${encodeURIComponent(data.state!)}`, {
             cache: "no-store",
           });
-          if (!stRes.ok) return;
+          if (!stRes.ok || !mountedRef.current) return;
           const stData = (await stRes.json()) as { flowStatus?: string; error?: string | null };
+          if (!mountedRef.current) return;
           if (stData.flowStatus === "connected") {
-            clearInterval(timer);
+            clearPoll();
             setSigningIn(false);
             toast.success(`${server.name} signed in`);
             window.dispatchEvent(new CustomEvent("bitter:oauth_connected"));
+            window.dispatchEvent(new CustomEvent("bitter:oauth_changed"));
             onTest();
-          } else if (stData.flowStatus === "error") {
-            clearInterval(timer);
+          } else if (stData.flowStatus === "error" || stData.flowStatus === "unknown") {
+            clearPoll();
             setSigningIn(false);
-            toast.error(stData.error || "Sign-in failed.");
+            toast.error(stData.error || "Sign-in failed or expired.");
           }
         } catch {
           // Retry on next tick
+        } finally {
+          inFlight = false;
         }
       }, 1200);
     } catch {
       toast.error("Could not open OAuth sign-in.");
-      setSigningIn(false);
+      if (mountedRef.current) setSigningIn(false);
     }
   };
 

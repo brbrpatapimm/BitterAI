@@ -180,6 +180,7 @@ export interface OAuthConnectionCardItem {
   mcpServerId?: string;
   connectionId?: string;
   brandIconUrl?: string;
+  wwwAuthenticate?: string;
   protocolLabel?: string;
   scopes?: string[];
   permissions?: string[];

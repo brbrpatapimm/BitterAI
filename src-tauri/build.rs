@@ -6,6 +6,8 @@ fn main() {
     let attrs = tauri_build::Attributes::new().app_manifest(
         tauri_build::AppManifest::new().commands(&[
             "open_desktop_auth",
+            "open_in_app_browser",
+            "close_in_app_browser",
             "focus_main_window",
             "window_minimize",
             "window_toggle_maximize",

@@ -11,62 +11,153 @@ import type { OAuthConnectionCardItem } from "@/lib/types";
 
 type CardPhase = "idle" | "starting" | "waiting" | "manual" | "connected" | "error";
 
+interface ActiveCardFlow {
+  state: string;
+  authUrl: string;
+  startedAt: number;
+  resolvedServerId?: string;
+}
+
+const activeCardFlows = new Map<string, ActiveCardFlow>();
+
+function normalizeUrlForMatch(raw?: string | null): string {
+  if (!raw) return "";
+  try {
+    const u = new URL(raw.trim());
+    return `${u.origin.toLowerCase()}${u.pathname.replace(/\/+$/, "") || "/"}`;
+  } catch {
+    return raw.trim().replace(/\/+$/, "").toLowerCase();
+  }
+}
+
 interface OAuthConnectionCardProps {
   item: OAuthConnectionCardItem;
   onConnected?: (connectionId: string, name: string) => void;
 }
 
 export function OAuthConnectionCard({ item, onConnected }: OAuthConnectionCardProps) {
-  const [phase, setPhase] = React.useState<CardPhase>(
-    item.status === "connected" ? "connected" : "idle"
-  );
+  const restoredFlow = activeCardFlows.get(item.id);
+  const [phase, setPhase] = React.useState<CardPhase>(() => {
+    if (item.status === "connected") return "connected";
+    if (restoredFlow) return "waiting";
+    if (item.needsManualConfig) return "manual";
+    return "idle";
+  });
   const [errorText, setErrorText] = React.useState<string | null>(null);
-  const [activeAuthUrl, setActiveAuthUrl] = React.useState<string | null>(null);
+  const [activeAuthUrl, setActiveAuthUrl] = React.useState<string | null>(
+    restoredFlow?.authUrl ?? null
+  );
   const [dismissed, setDismissed] = React.useState(item.status === "dismissed");
+  const [needsManualEndpoints, setNeedsManualEndpoints] = React.useState(
+    Boolean(item.needsManualConfig)
+  );
+  const [resolvedServerId, setResolvedServerId] = React.useState<string | undefined>(
+    restoredFlow?.resolvedServerId ?? item.mcpServerId
+  );
 
-  // Manual fallback inputs when a remote OAuth server doesn't expose DCR / .well-known
   const [clientId, setClientId] = React.useState("");
   const [clientSecret, setClientSecret] = React.useState("");
   const [authEndpoint, setAuthEndpoint] = React.useState("");
   const [tokenEndpoint, setTokenEndpoint] = React.useState("");
 
+  const mountedRef = React.useRef(true);
   const pollTimerRef = React.useRef<ReturnType<typeof setInterval> | null>(null);
-  const activeStateRef = React.useRef<string | null>(null);
+  const pollInFlightRef = React.useRef(false);
+  const activeStateRef = React.useRef<string | null>(restoredFlow?.state ?? null);
+  const finishedStateRef = React.useRef<string | null>(null);
 
-  const stopPolling = React.useCallback(() => {
+  const stopPolling = React.useCallback((clearActiveMap = true) => {
     if (pollTimerRef.current) {
       clearInterval(pollTimerRef.current);
       pollTimerRef.current = null;
     }
+    pollInFlightRef.current = false;
     activeStateRef.current = null;
+    if (clearActiveMap) activeCardFlows.delete(item.id);
+  }, [item.id]);
+
+  React.useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      // Stop local interval on unmount; keep activeCardFlows entry so live-to-persisted remount resumes cleanly
+      if (pollTimerRef.current) {
+        clearInterval(pollTimerRef.current);
+        pollTimerRef.current = null;
+      }
+      pollInFlightRef.current = false;
+    };
   }, []);
 
-  React.useEffect(() => stopPolling, [stopPolling]);
-
   const finishSuccess = React.useCallback(
-    async (connectionId: string) => {
-      stopPolling();
-      setPhase("connected");
-      setErrorText(null);
-      if (item.connectionKind === "mcp" && item.mcpServerId) {
+    async (connectionId: string, completedState?: string, mcpIdOverride?: string) => {
+      if (completedState && finishedStateRef.current === completedState) return;
+      if (completedState) finishedStateRef.current = completedState;
+      stopPolling(true);
+      if (mountedRef.current) {
+        setPhase("connected");
+        setErrorText(null);
+      }
+      const targetServerId = mcpIdOverride || resolvedServerId || item.mcpServerId;
+      if (item.connectionKind === "mcp" && targetServerId) {
         await fetch("/api/customizations/mcp", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ action: "test", id: item.mcpServerId }),
+          body: JSON.stringify({ action: "test", id: targetServerId }),
         }).catch(() => null);
       }
       if (typeof window !== "undefined") {
-        window.dispatchEvent(
-          new CustomEvent("bitter:oauth_connected", {
-            detail: { connectionId, name: item.name, mcpServerId: item.mcpServerId },
-          })
-        );
+        const detail = { connectionId, name: item.name, mcpServerId: targetServerId };
+        window.dispatchEvent(new CustomEvent("bitter:oauth_connected", { detail }));
+        window.dispatchEvent(new CustomEvent("bitter:oauth_changed", { detail }));
       }
       toast.success(`${item.name} connected`);
       onConnected?.(connectionId, item.name);
     },
-    [item.connectionKind, item.mcpServerId, item.name, onConnected, stopPolling]
+    [item.connectionKind, item.mcpServerId, item.name, onConnected, resolvedServerId, stopPolling]
   );
+
+  // Sync persisted status on mount and when another view completes OAuth for the same service
+  React.useEffect(() => {
+    let cancelled = false;
+    const targetNorm = normalizeUrlForMatch(item.resourceUrl);
+
+    const syncFromVault = async () => {
+      try {
+        const res = await fetch("/api/oauth/status", { cache: "no-store" });
+        if (!res.ok || cancelled || !mountedRef.current) return;
+        const data = (await res.json()) as {
+          connections?: Array<{
+            id: string;
+            status: string;
+            mcpServerId?: string;
+            resourceUrl?: string;
+          }>;
+        };
+        const matched = (data.connections ?? []).find(
+          (c) =>
+            (item.connectionId && c.id === item.connectionId) ||
+            (item.mcpServerId && c.mcpServerId === item.mcpServerId) ||
+            (targetNorm && normalizeUrlForMatch(c.resourceUrl) === targetNorm)
+        );
+        if (matched?.status === "connected" && !activeStateRef.current) {
+          setPhase("connected");
+        }
+      } catch {
+        // Non-fatal initial sync
+      }
+    };
+
+    void syncFromVault();
+    const onVaultEvent = () => void syncFromVault();
+    window.addEventListener("bitter:oauth_connected", onVaultEvent);
+    window.addEventListener("bitter:oauth_changed", onVaultEvent);
+    return () => {
+      cancelled = true;
+      window.removeEventListener("bitter:oauth_connected", onVaultEvent);
+      window.removeEventListener("bitter:oauth_changed", onVaultEvent);
+    };
+  }, [item.connectionId, item.mcpServerId, item.resourceUrl]);
 
   React.useEffect(() => {
     if (typeof window === "undefined") return;
@@ -75,16 +166,20 @@ export function OAuthConnectionCard({ item, onConnected }: OAuthConnectionCardPr
       const data = ev.data as {
         type?: string;
         ok?: boolean;
+        state?: string | null;
         connectionId?: string | null;
         error?: string | null;
       } | null;
       if (data?.type !== "bitter:oauth_complete" || !activeStateRef.current) return;
+      if (!data.state || data.state !== activeStateRef.current) return;
       if (data.ok && data.connectionId) {
-        void finishSuccess(data.connectionId);
+        void finishSuccess(data.connectionId, data.state);
       } else if (!data.ok) {
-        stopPolling();
-        setPhase("error");
-        setErrorText(data.error || "Sign-in was cancelled or failed.");
+        stopPolling(true);
+        if (mountedRef.current) {
+          setPhase("error");
+          setErrorText(data.error || "Sign-in was cancelled or failed.");
+        }
       }
     };
     window.addEventListener("message", onMessage);
@@ -92,62 +187,104 @@ export function OAuthConnectionCard({ item, onConnected }: OAuthConnectionCardPr
   }, [finishSuccess, stopPolling]);
 
   const startPollingState = React.useCallback(
-    (state: string) => {
-      stopPolling();
+    (state: string, startedAt = Date.now(), mcpIdOverride?: string) => {
+      stopPolling(false);
+      if (!mountedRef.current) return;
       activeStateRef.current = state;
-      const startedAt = Date.now();
       pollTimerRef.current = setInterval(async () => {
+        if (!mountedRef.current || activeStateRef.current !== state) {
+          stopPolling(false);
+          return;
+        }
         if (Date.now() - startedAt > 180_000) {
-          stopPolling();
+          stopPolling(true);
           setPhase("error");
           setErrorText("Sign-in timed out. Click retry to open the browser again.");
           return;
         }
+        if (pollInFlightRef.current) return;
+        pollInFlightRef.current = true;
         try {
           const res = await fetch(
             `/api/oauth/status?state=${encodeURIComponent(state)}`,
             { cache: "no-store" }
           );
-          if (!res.ok) return;
+          if (!res.ok || !mountedRef.current || activeStateRef.current !== state) return;
           const data = (await res.json()) as {
             flowStatus?: string;
             connection?: { id: string } | null;
             error?: string | null;
           };
+          if (!mountedRef.current || activeStateRef.current !== state) return;
           if (data.flowStatus === "connected" && data.connection?.id) {
-            await finishSuccess(data.connection.id);
-          } else if (data.flowStatus === "error") {
-            stopPolling();
+            await finishSuccess(data.connection.id, state, mcpIdOverride);
+          } else if (data.flowStatus === "error" || data.flowStatus === "unknown") {
+            stopPolling(true);
             setPhase("error");
-            setErrorText(data.error || "OAuth sign-in failed.");
+            setErrorText(
+              data.error ||
+                (data.flowStatus === "unknown"
+                  ? "OAuth session expired. Click Sign in to try again."
+                  : "OAuth sign-in failed.")
+            );
           }
         } catch {
           // Transient polling error; retry on next tick
+        } finally {
+          pollInFlightRef.current = false;
         }
       }, 1200);
     },
     [finishSuccess, stopPolling]
   );
 
+  // Resume active polling automatically after live-to-persisted remount
+  React.useEffect(() => {
+    const flow = activeCardFlows.get(item.id);
+    if (flow && !pollTimerRef.current) {
+      startPollingState(flow.state, flow.startedAt, flow.resolvedServerId);
+    }
+  }, [item.id, startPollingState]);
+
   const handleStartSignIn = async (useManualInputs = false) => {
+    if (useManualInputs && !clientId.trim()) {
+      setErrorText("Client ID is required for manual OAuth sign-in.");
+      return;
+    }
     setPhase("starting");
     setErrorText(null);
     try {
-      // Ensure MCP server entry exists so tools load immediately once OAuth succeeds
-      if (item.connectionKind === "mcp") {
-        await fetch("/api/customizations/mcp", {
+      let effectiveMcpServerId = resolvedServerId || item.mcpServerId;
+
+      if (item.connectionKind === "mcp" && item.mode !== "reconnect") {
+        const upsertRes = await fetch("/api/customizations/mcp", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
             action: "upsert",
-            id: item.mcpServerId,
+            id: effectiveMcpServerId,
             name: item.name,
             transport: "http",
             url: item.resourceUrl,
             avatarUrl: item.brandIconUrl,
             enabled: true,
           }),
-        }).catch(() => null);
+        });
+        if (upsertRes.ok) {
+          const upsertData = (await upsertRes.json().catch(() => null)) as {
+            servers?: Array<{ id: string; url?: string }>;
+          } | null;
+          const targetNorm = normalizeUrlForMatch(item.resourceUrl);
+          const savedSrv = upsertData?.servers?.find(
+            (s) =>
+              (effectiveMcpServerId && s.id === effectiveMcpServerId) ||
+              normalizeUrlForMatch(s.url) === targetNorm
+          );
+          if (savedSrv?.id) {
+            effectiveMcpServerId = savedSrv.id;
+            if (mountedRef.current) setResolvedServerId(savedSrv.id);
+          }
+        }
       }
 
       const startRes = await fetch("/api/oauth/start", {
@@ -158,9 +295,10 @@ export function OAuthConnectionCard({ item, onConnected }: OAuthConnectionCardPr
           name: item.name,
           kind: item.connectionKind,
           connectionId: item.connectionId,
-          mcpServerId: item.mcpServerId,
+          mcpServerId: effectiveMcpServerId,
           scope: item.scopes?.join(" "),
           brandIconUrl: item.brandIconUrl,
+          wwwAuthenticate: item.wwwAuthenticate,
           ...(useManualInputs && clientId.trim() ? { clientId: clientId.trim() } : {}),
           ...(useManualInputs && clientSecret.trim() ? { clientSecret: clientSecret.trim() } : {}),
           ...(useManualInputs && authEndpoint.trim()
@@ -180,8 +318,13 @@ export function OAuthConnectionCard({ item, onConnected }: OAuthConnectionCardPr
         error?: string;
       };
 
+      if (!mountedRef.current) return;
+
       if (!data.ok || !data.authorizationUrl || !data.state) {
-        if (data.needsManualConfig) {
+        if (data.needsManualConfig || useManualInputs) {
+          if (data.error && /discover|endpoint/i.test(data.error)) {
+            setNeedsManualEndpoints(true);
+          }
           setPhase("manual");
           setErrorText(data.error || "Enter OAuth Client ID to continue.");
           return;
@@ -191,20 +334,28 @@ export function OAuthConnectionCard({ item, onConnected }: OAuthConnectionCardPr
         return;
       }
 
+      const startedAt = Date.now();
+      activeCardFlows.set(item.id, {
+        state: data.state,
+        authUrl: data.authorizationUrl,
+        startedAt,
+        resolvedServerId: effectiveMcpServerId,
+      });
       setActiveAuthUrl(data.authorizationUrl);
       setPhase("waiting");
-      startPollingState(data.state);
+      startPollingState(data.state, startedAt, effectiveMcpServerId);
 
       const opened = await openInAppBrowser({
         url: data.authorizationUrl,
         title: `Sign in — ${item.name}`,
-        windowKey: `oauth_${item.mcpServerId || item.id}`,
+        windowKey: `oauth_${effectiveMcpServerId || item.id}`,
       });
-      if (!opened.ok) {
+      if (!opened.ok && mountedRef.current) {
         setErrorText("Browser popup was blocked. Click Open in system browser below.");
       }
     } catch (err) {
-      setPhase("error");
+      if (!mountedRef.current) return;
+      setPhase(useManualInputs ? "manual" : "error");
       setErrorText(err instanceof Error ? err.message : "Failed to initiate sign-in.");
     }
   };
@@ -300,7 +451,7 @@ export function OAuthConnectionCard({ item, onConnected }: OAuthConnectionCardPr
                 placeholder="Client Secret (optional)"
                 className="h-8 font-mono text-xs"
               />
-              {item.needsManualConfig && (
+              {needsManualEndpoints && (
                 <>
                   <Input
                     value={authEndpoint}
@@ -350,7 +501,7 @@ export function OAuthConnectionCard({ item, onConnected }: OAuthConnectionCardPr
                 variant="ghost"
                 size="xs"
                 onClick={() => {
-                  stopPolling();
+                  stopPolling(true);
                   setDismissed(true);
                 }}
                 className="h-7 text-xs text-muted-foreground"

@@ -31,17 +31,35 @@ describe("Universal OAuth 2.0 Engine & Encrypted Vault", () => {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   });
 
-  it("enforces strict HTTPS / loopback URL security and locks redirect_uri", () => {
+  it("enforces strict HTTPS / loopback URL security, blocks SSRF targets, locks redirect_uri, and redacts secrets", async () => {
+    const { redactOAuthErrorText } = await import("@/lib/oauth");
     expect(validateOAuthUrl("https://wispbyte.com/mcp").ok).toBe(true);
     expect(validateOAuthUrl("http://127.0.0.1:4123/mcp").ok).toBe(true);
     expect(validateOAuthUrl("http://evil.example.com/mcp").ok).toBe(false);
     expect(validateOAuthUrl("javascript:alert(1)").ok).toBe(false);
     expect(validateOAuthUrl("https://user:pass@wispbyte.com/mcp").ok).toBe(false);
+    // Block SSRF private/metadata targets even over HTTPS
+    expect(validateOAuthUrl("https://169.254.169.254/latest/meta-data").ok).toBe(false);
+    expect(validateOAuthUrl("https://metadata.google.internal/computeMetadata/v1").ok).toBe(false);
+    expect(validateOAuthUrl("https://10.0.0.1/mcp").ok).toBe(false);
+    expect(validateOAuthUrl("https://192.168.1.10/mcp").ok).toBe(false);
+    expect(validateOAuthUrl("https://[::ffff:169.254.169.254]/mcp").ok).toBe(false);
 
     expect(validateLoopbackRedirectUri("http://127.0.0.1:3000/api/oauth/callback").ok).toBe(true);
     expect(validateLoopbackRedirectUri("http://localhost:3000/api/oauth/callback").ok).toBe(true);
     expect(validateLoopbackRedirectUri("https://evil.example.com/api/oauth/callback").ok).toBe(false);
     expect(validateLoopbackRedirectUri("http://127.0.0.1:3000/other").ok).toBe(false);
+    expect(validateLoopbackRedirectUri("http://127.0.0.1:3000/api/oauth/callback?extra=1").ok).toBe(false);
+    expect(validateLoopbackRedirectUri("http://127.0.0.1:3000/api/oauth/callback#frag").ok).toBe(false);
+
+    const redacted = redactOAuthErrorText(
+      "access_token=abc123secret code_verifier=ver999secret Basic dXNlcjpwYXNzMTIzNA=="
+    );
+    expect(redacted).toContain("access_token=[REDACTED]");
+    expect(redacted).toContain("code_verifier=[REDACTED]");
+    expect(redacted).toContain("Basic [REDACTED]");
+    expect(redacted).not.toContain("$1");
+    expect(redacted).not.toContain("abc123secret");
   });
 
   it("parses WWW-Authenticate challenges and discovers RFC 9728 + RFC 8414 metadata", async () => {

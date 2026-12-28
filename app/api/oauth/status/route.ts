@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { resolveAuth } from "@/lib/auth";
+import { isLocalDesktopRuntime } from "@/lib/local-fs";
 import {
   getCompletedUniversalOAuthMap,
   getPendingUniversalOAuthMap,
@@ -12,7 +13,13 @@ export const dynamic = "force-dynamic";
 const NO_STORE = { "Cache-Control": "no-store" } as const;
 
 export async function GET(request: Request) {
-  const auth = await resolveAuth();
+  if (!isLocalDesktopRuntime()) {
+    return NextResponse.json(
+      { ok: false, error: "Local desktop mode required." },
+      { status: 403, headers: NO_STORE }
+    );
+  }
+  const auth = await resolveAuth(request);
   if (!auth) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401, headers: NO_STORE });
   }

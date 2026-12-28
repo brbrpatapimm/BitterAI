@@ -27,7 +27,17 @@ import {
 } from "./vault";
 
 const PENDING_TTL_MS = 10 * 60_000;
+const MAX_PENDING_ENTRIES = 64;
 const TOKEN_EXCHANGE_TIMEOUT_MS = 12_000;
+const REVOCATION_TIMEOUT_MS = 5_000;
+
+function trimMapToCap<K, V>(map: Map<K, V>, cap: number): void {
+  while (map.size >= cap) {
+    const oldest = map.keys().next().value;
+    if (oldest === undefined) break;
+    map.delete(oldest);
+  }
+}
 
 const globalForUniversalOAuth = globalThis as unknown as {
   __bitterUniversalOAuthPending?: Map<string, PendingOAuthSession>;
@@ -165,11 +175,29 @@ export async function startUniversalOAuthFlow(
   const authCheck = validateOAuthUrl(authorizationEndpoint, { allowLoopbackHttp: true });
   const tokenCheck = validateOAuthUrl(tokenEndpoint, { allowLoopbackHttp: true });
   if (!authCheck.ok || !authCheck.url || !tokenCheck.ok || !tokenCheck.url) {
-    return { ok: false, error: "OAuth endpoints failed URL validation." };
+    return {
+      ok: false,
+      needsManualConfig: true,
+      error: "OAuth endpoints failed URL validation.",
+    };
   }
+  const revCheck = revocationEndpoint
+    ? validateOAuthUrl(revocationEndpoint, { allowLoopbackHttp: true })
+    : null;
+  const validatedRevocationEndpoint =
+    revCheck?.ok && revCheck.url ? revCheck.url.toString() : undefined;
 
-  let clientId = input.clientId?.trim() || existing?.clientId || "";
-  let clientSecret = input.clientSecret?.trim() || existing?.clientSecret;
+  const sameExistingEndpoint =
+    Boolean(existing) &&
+    existing!.tokenEndpoint === tokenCheck.url.toString() &&
+    existing!.resourceUrl === resCheck.url.toString();
+
+  let clientId = input.clientId?.trim() || (sameExistingEndpoint ? existing?.clientId : "") || "";
+  let clientSecret =
+    input.clientSecret?.trim() ||
+    (sameExistingEndpoint && (!input.clientId?.trim() || input.clientId.trim() === existing?.clientId)
+      ? existing?.clientSecret
+      : undefined);
 
   if (!clientId && registrationEndpoint) {
     const reg = await registerDynamicOAuthClient({
@@ -211,7 +239,9 @@ export async function startUniversalOAuthFlow(
     authUrl.searchParams.set("resource", resCheck.url.toString());
   }
 
-  getPendingUniversalOAuthMap().set(state, {
+  const pendingMap = getPendingUniversalOAuthMap();
+  trimMapToCap(pendingMap, MAX_PENDING_ENTRIES);
+  pendingMap.set(state, {
     state,
     connectionId,
     name: brandName,
@@ -220,7 +250,7 @@ export async function startUniversalOAuthFlow(
     issuer,
     authorizationEndpoint: authCheck.url.toString(),
     tokenEndpoint: tokenCheck.url.toString(),
-    revocationEndpoint,
+    revocationEndpoint: validatedRevocationEndpoint,
     clientId,
     clientSecret,
     codeVerifier,
@@ -307,6 +337,7 @@ export async function completeUniversalOAuthCallback(params: {
         Accept: "application/json",
       },
       body: form.toString(),
+      redirect: "error",
       signal: controller.signal,
       cache: "no-store",
     });
@@ -346,6 +377,11 @@ export async function completeUniversalOAuthCallback(params: {
       typeof parsed.token_type === "string" && parsed.token_type.trim() ? parsed.token_type.trim() : "Bearer";
 
     const existing = getOAuthConnection(session.connectionId, params.baseDataDir);
+    const sameExistingTokenEndpoint =
+      Boolean(existing) &&
+      existing!.tokenEndpoint === session.tokenEndpoint &&
+      existing!.clientId === session.clientId &&
+      existing!.resourceUrl === session.resourceUrl;
     const nowIso = new Date().toISOString();
     const stored: StoredOAuthConnection = {
       id: session.connectionId,
@@ -359,7 +395,7 @@ export async function completeUniversalOAuthCallback(params: {
       clientId: session.clientId,
       clientSecret: session.clientSecret,
       accessToken,
-      refreshToken: refreshToken ?? existing?.refreshToken,
+      refreshToken: refreshToken ?? (sameExistingTokenEndpoint ? existing?.refreshToken : undefined),
       tokenType,
       scope,
       expiresAt,
@@ -371,10 +407,14 @@ export async function completeUniversalOAuthCallback(params: {
     };
 
     const saved = upsertOAuthConnection(stored, params.baseDataDir);
+    trimMapToCap(completedMap, MAX_PENDING_ENTRIES);
     completedMap.set(state, { status: "connected", connectionId: saved.id, finishedAt: Date.now() });
     return { ok: true, connection: toPublicOAuthConnection(saved) };
   } catch (err) {
-    const errMsg = err instanceof Error ? err.message : "OAuth callback exchange failed.";
+    const errMsg = redactOAuthErrorText(
+      err instanceof Error ? err.message : "OAuth callback exchange failed."
+    );
+    trimMapToCap(completedMap, MAX_PENDING_ENTRIES);
     completedMap.set(state, { status: "error", connectionId: session.connectionId, error: errMsg, finishedAt: Date.now() });
     return { ok: false, error: errMsg };
   } finally {
@@ -396,11 +436,20 @@ export async function disconnectOAuthConnection(
         client_id: existing.clientId,
       });
       if (existing.clientSecret) form.set("client_secret", existing.clientSecret);
-      await fetchImpl(revCheck.url.toString(), {
-        method: "POST",
-        headers: { "Content-Type": "application/x-www-form-urlencoded" },
-        body: form.toString(),
-      }).catch(() => null);
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), REVOCATION_TIMEOUT_MS);
+      try {
+        await fetchImpl(revCheck.url.toString(), {
+          method: "POST",
+          headers: { "Content-Type": "application/x-www-form-urlencoded" },
+          body: form.toString(),
+          redirect: "error",
+          signal: controller.signal,
+          cache: "no-store",
+        }).catch(() => null);
+      } finally {
+        clearTimeout(timer);
+      }
     }
   }
   const deleted = deleteOAuthConnection(connectionId, options?.baseDataDir);

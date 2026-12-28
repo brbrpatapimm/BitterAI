@@ -116,7 +116,7 @@ export interface ToolExecutionContext {
   activeMcpBindings: import("@/lib/mcp-client").ActiveMcpToolBinding[];
   mcpBindingMap: Map<string, import("@/lib/mcp-client").ActiveMcpToolBinding>;
   loadedLazyMcpTools: Map<string, import("openai/resources/chat/completions/completions").ChatCompletionTool>;
-  preExecutedMcp: Map<string, { ok: boolean; output: string; error?: string | undefined; }>;
+  preExecutedMcp: Map<string, Awaited<ReturnType<typeof import("@/lib/mcp-client").callMcpServerTool>>>;
   toolTurn: ToolTurnState;
   toolStep: ToolStepState;
 }

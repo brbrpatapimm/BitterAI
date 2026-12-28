@@ -1,7 +1,13 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { resolveAuth } from "@/lib/auth";
-import { discoverOAuthMetadata, deriveBrandIconUrl, deriveBrandNameFromUrl } from "@/lib/oauth";
+import { isLocalDesktopRuntime } from "@/lib/local-fs";
+import {
+  deriveBrandIconUrl,
+  deriveBrandNameFromUrl,
+  discoverOAuthMetadata,
+  validateOAuthUrl,
+} from "@/lib/oauth";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -14,7 +20,13 @@ const discoverSchema = z.object({
 });
 
 export async function POST(request: Request) {
-  const auth = await resolveAuth();
+  if (!isLocalDesktopRuntime()) {
+    return NextResponse.json(
+      { ok: false, error: "Local desktop mode required." },
+      { status: 403, headers: NO_STORE }
+    );
+  }
+  const auth = await resolveAuth(request);
   if (!auth) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401, headers: NO_STORE });
   }
@@ -27,14 +39,22 @@ export async function POST(request: Request) {
     );
   }
 
+  const urlCheck = validateOAuthUrl(parsed.data.resourceUrl, { allowLoopbackHttp: true });
+  if (!urlCheck.ok || !urlCheck.url) {
+    return NextResponse.json(
+      { ok: false, error: urlCheck.error || "Invalid resourceUrl." },
+      { status: 400, headers: NO_STORE }
+    );
+  }
+
+  const safeResourceUrl = urlCheck.url.toString();
   let wwwAuthenticate = parsed.data.wwwAuthenticate;
   if (!wwwAuthenticate) {
-    // Lightweight probe: check whether the endpoint emits a 401 WWW-Authenticate challenge
     try {
       const controller = new AbortController();
       const timer = setTimeout(() => controller.abort(), 5_000);
       try {
-        const probe = await fetch(parsed.data.resourceUrl, {
+        const probe = await fetch(safeResourceUrl, {
           method: "POST",
           headers: { "Content-Type": "application/json", Accept: "application/json, text/event-stream" },
           body: JSON.stringify({
@@ -43,6 +63,7 @@ export async function POST(request: Request) {
             method: "initialize",
             params: { protocolVersion: "2024-11-05", capabilities: {}, clientInfo: { name: "bitter-ai", version: "0.1.0" } },
           }),
+          redirect: "error",
           signal: controller.signal,
           cache: "no-store",
         });
@@ -57,12 +78,12 @@ export async function POST(request: Request) {
     }
   }
 
-  const result = await discoverOAuthMetadata(parsed.data.resourceUrl, { wwwAuthenticate });
+  const result = await discoverOAuthMetadata(safeResourceUrl, { wwwAuthenticate });
   return NextResponse.json(
     {
       ...result,
-      brandName: result.metadata?.brandName ?? deriveBrandNameFromUrl(parsed.data.resourceUrl),
-      brandIconUrl: result.metadata?.brandIconUrl ?? deriveBrandIconUrl(parsed.data.resourceUrl),
+      brandName: result.metadata?.brandName ?? deriveBrandNameFromUrl(safeResourceUrl),
+      brandIconUrl: result.metadata?.brandIconUrl ?? deriveBrandIconUrl(safeResourceUrl),
     },
     { status: 200, headers: NO_STORE }
   );

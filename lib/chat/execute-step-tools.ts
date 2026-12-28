@@ -89,7 +89,7 @@ interface ExecuteStepToolsInput {
   syncSkillsUsed: () => void;
   activeMcpBindings: PreparedChatTurn["activeMcpBindings"];
   loadedLazyMcpTools: Map<string, import("openai/resources/chat/completions/completions").ChatCompletionTool>;
-  preExecutedMcp: Map<string, { ok: boolean; output: string; error?: string | undefined; }>;
+  preExecutedMcp: Map<string, Awaited<ReturnType<typeof import("@/lib/mcp-client").callMcpServerTool>>>;
   autoDeepResearch: PreparedChatTurn["autoDeepResearch"];
   instructionState?: UnifiedInstructionState;
 }

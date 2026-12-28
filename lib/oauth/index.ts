@@ -11,6 +11,7 @@ export { toPublicOAuthConnection } from "./types";
 export {
   validateOAuthUrl,
   validateLoopbackRedirectUri,
+  normalizeResourceUrlForCompare,
   deriveBrandNameFromUrl,
   deriveBrandIconUrl,
   redactOAuthErrorText,
@@ -23,6 +24,7 @@ export {
   listPublicOAuthConnections,
   getOAuthConnection,
   getOAuthConnectionByMcpServerId,
+  getOAuthConnectionByResourceUrl,
   upsertOAuthConnection,
   deleteOAuthConnection,
   getValidOAuthAccessToken,

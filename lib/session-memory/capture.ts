@@ -64,16 +64,18 @@ const DECISION_INTENT_RE =
   /(?:^|[.!?\n]\s*)(?:(?:untuk\s+sesi\s+ini\s+)?ingat(?:\s+untuk\s+sesi\s+ini)?(?:\s+keputusan(?:\s+kita)?|\s+bahwa)?\s*[:,-]?|keputusan\s+(?:kita|sesi(?:\s+ini)?)\s*[:,-]?|(?:for\s+this\s+session\s+)?remember(?:\s+for\s+this\s+session)?(?:\s+that|\s+the\s+decision)?\s*[:,-]?|our\s+decision(?:\s+for\s+this\s+session)?\s*(?:is|:))\s+(.+)/i;
 
 const EXPLICIT_STYLE_PREF_RE =
-  /\b(english\s+only|bahasa\s+inggris\s+(?:saja|only)|indonesian\s+only|bahasa\s+indonesia\s+(?:saja|only)|no\s+ai\s+slop|tanpa\s+ai\s+slop|(?:ke|dalam)\s+bahasa\s+(?:inggris|indonesia)|(?:write|rewrite|translate)\s+(?:all\s+|everything\s+)?in\s+(?:english|indonesian))\b/i;
+  /\b(english\s+only|bahasa\s+inggris\s+(?:saja|only)|indonesian\s+only|bahasa\s+indonesia\s+(?:saja|only)|no\s+ai\s+slop|tanpa\s+ai\s+slop|(?:semua\s+(?:dokumentasi|teks|komentar|output)|semuanya|balasan)\s+(?:ke|dalam)\s+bahasa\s+(?:inggris|indonesia)|(?:write|rewrite)\s+(?:all|everything)\s+in\s+(?:english|indonesian))\b/i;
 
 const EXPLICIT_SKILL_PREF_RE =
   /\b(?:pakai|gunakan|use)\s+skill\s+([a-z0-9._-]{2,40})\b/i;
 
 const CHECK_OR_BUILD_CMD_RE =
-  /\b(?:npm\s+run\s+(?:check|lint|build|test|typecheck)|pnpm\s+(?:check|lint|build|test|typecheck)|yarn\s+(?:check|lint|build|test)|npx\s+(?:tsc|eslint|vitest|jest)|vitest|jest|pytest|cargo\s+(?:check|test|build)|gradle(?:w)?|mvn|lint\.mjs)\b/i;
+  /(?:^|&&|;|\n)\s*(?:rtk\s+)?(?:npm\s+run\s+(?:check|lint|build|test|typecheck)|pnpm\s+(?:check|lint|build|test|typecheck)|yarn\s+(?:check|lint|build|test)|npx\s+(?:tsc|eslint|vitest|jest)|vitest|jest|pytest|cargo\s+(?:check|test|build)|gradle(?:w)?|mvn|node\s+[^\n;]*lint\.mjs)\b/i;
 
 const VCS_MILESTONE_CMD_RE =
-  /\b(?:git\s+(?:commit|push|tag)|gh\s+(?:pr\s+create|pr\s+merge|repo\s+create|release\s+create))\b/i;
+  /(?:^|&&|;|\n)\s*(?:rtk\s+)?(?:git\s+(?:commit|push|tag\s+(?!-[lL]\b|--list\b))|gh\s+(?:pr\s+create|pr\s+merge|repo\s+create|release\s+create))\b/i;
+
+const DRY_RUN_FLAG_RE = /(?:^|\s)(?:--dry-run|-n)(?:\s|$)/i;
 
 const AMBIGUOUS_VALUE_RE = /^(?:itu|ini|tadi|that|this|it|maybe|mungkin|nanti|later)$/i;
 
@@ -195,16 +197,22 @@ function normalizeModifiedFilePath(raw: string): string {
   return raw.trim().replace(/\\/g, "/").replace(/^\.\/+/, "");
 }
 
-function extractExistingModifiedFiles(entries: Array<{ status: string; topicKey: string; value: string }>): string[] {
+function extractExistingModifiedFiles(
+  entries: Array<{ status: string; topicKey: string; value: string }>
+): { paths: string[]; hiddenCount: number } {
   const existing = entries.find((e) => e.status === "active" && e.topicKey === "session:files-modified");
-  if (!existing) return [];
+  if (!existing) return { paths: [], hiddenCount: 0 };
   const colonIdx = existing.value.indexOf(":");
-  if (colonIdx < 0) return [];
-  return existing.value
-    .slice(colonIdx + 1)
+  if (colonIdx < 0) return { paths: [], hiddenCount: 0 };
+  const rawList = existing.value.slice(colonIdx + 1);
+  const moreMatch = rawList.match(/\(\+(\d+)\s+more\)\s*$/i);
+  const hiddenCount = moreMatch ? Number(moreMatch[1]) || 0 : 0;
+  const paths = rawList
+    .replace(/\s*\(\+\d+\s+more\)\s*$/i, "")
     .split(",")
-    .map((p) => p.replace(/\s*\(\+\d+\s+more\)\s*$/i, "").trim())
+    .map((p) => p.trim())
     .filter(Boolean);
+  return { paths, hiddenCount };
 }
 
 function buildModifiedFilesOp(
@@ -214,33 +222,39 @@ function buildModifiedFilesOp(
   knownSecrets?: string[]
 ): SessionMemoryMutationOp | null {
   if (!Array.isArray(modifiedFiles) || modifiedFiles.length === 0) return null;
-  const merged = new Set<string>(extractExistingModifiedFiles(existingEntries));
+  const prev = extractExistingModifiedFiles(existingEntries);
+  const prevSet = new Set(prev.paths);
+  const newest: string[] = [];
   let addedAny = false;
   for (const raw of modifiedFiles) {
     const clean = normalizeModifiedFilePath(String(raw ?? ""));
     if (!clean || clean.length > 140) continue;
-    if (!merged.has(clean)) addedAny = true;
-    merged.add(clean);
+    if (!prevSet.has(clean)) addedAny = true;
+    if (!newest.includes(clean)) newest.push(clean);
   }
-  const allPaths = Array.from(merged);
-  if (allPaths.length === 0 || (!addedAny && existingEntries.some((e) => e.status === "active" && e.topicKey === "session:files-modified"))) {
+  const ordered = [...newest, ...prev.paths.filter((p) => !newest.includes(p))];
+  if (
+    ordered.length === 0 ||
+    (!addedAny && existingEntries.some((e) => e.status === "active" && e.topicKey === "session:files-modified"))
+  ) {
     return null;
   }
   const shown: string[] = [];
   let charBudget = 240;
-  for (const p of allPaths) {
+  for (const p of ordered) {
     const extra = (shown.length > 0 ? 2 : 0) + p.length;
     if (shown.length >= 10 || charBudget - extra < 24) break;
     shown.push(p);
     charBudget -= extra;
   }
-  const remaining = allPaths.length - shown.length;
+  const totalCount = ordered.length + prev.hiddenCount;
+  const remaining = Math.max(0, totalCount - shown.length);
   const suffix = remaining > 0 ? ` (+${remaining} more)` : "";
-  const summaryRaw = `Modified files (${allPaths.length}): ${shown.join(", ")}${suffix}`;
+  const summaryRaw = `Modified files (${totalCount}): ${shown.join(", ")}${suffix}`;
   if (!isSafeCandidate(summaryRaw, knownSecrets)) return null;
   const receiptId = crypto
     .createHash("sha256")
-    .update(`files:${turnId}:${allPaths.join("|")}`)
+    .update(`files:${turnId}:${totalCount}:${shown.join("|")}`)
     .digest("hex")
     .slice(0, 16);
   return {
@@ -256,9 +270,13 @@ function buildModifiedFilesOp(
   };
 }
 
+function stripQuotedArgs(rawCmd: string): string {
+  return rawCmd.replace(/"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'/g, '""');
+}
+
 function buildExecutedCommandOps(
   executedCommands: Array<{ command: string; exitCode: number }> | undefined,
-  hasPrimaryVerificationReceipt: boolean,
+  suppressCheckFallback: boolean,
   turnId: string,
   knownSecrets?: string[]
 ): SessionMemoryMutationOp[] {
@@ -270,10 +288,11 @@ function buildExecutedCommandOps(
     if (entry.exitCode !== 0) continue;
     const rawCmd = (entry.command || "").trim();
     if (!rawCmd) continue;
-    if (!hasPrimaryVerificationReceipt && CHECK_OR_BUILD_CMD_RE.test(rawCmd)) {
+    const cmdForMatch = stripQuotedArgs(rawCmd);
+    if (!suppressCheckFallback && CHECK_OR_BUILD_CMD_RE.test(cmdForMatch)) {
       lastCheckCmd = rawCmd;
     }
-    if (VCS_MILESTONE_CMD_RE.test(rawCmd)) {
+    if (VCS_MILESTONE_CMD_RE.test(cmdForMatch) && !DRY_RUN_FLAG_RE.test(cmdForMatch)) {
       lastVcsCmd = rawCmd;
     }
   }
@@ -412,23 +431,24 @@ export function captureSessionMemoryFromTurn(
           });
         }
       }
-      const skillMatch = cleanedUser.match(EXPLICIT_SKILL_PREF_RE);
-      if (skillMatch?.[1]) {
-        const skillName = skillMatch[1].trim();
-        const val = `Active skill preference: ${skillName}`;
-        if (isSafeCandidate(val, input.knownSecrets)) {
-          ops.push({
-            type: "add",
-            kind: "decision",
-            topicKey: "session:skill",
-            replacesTopicKey: "session:skill",
-            value: val,
-            source: "user",
-            sourceTurnId: input.turnId,
-            sourceMessageId: input.sourceMessageId,
-          });
-        }
-      }
+    }
+  }
+
+  const skillMatch = cleanedUser.match(EXPLICIT_SKILL_PREF_RE);
+  if (skillMatch?.[1]) {
+    const skillName = skillMatch[1].trim();
+    const val = `Active skill preference: ${skillName}`;
+    if (isSafeCandidate(val, input.knownSecrets)) {
+      ops.push({
+        type: "add",
+        kind: "decision",
+        topicKey: "session:skill",
+        replacesTopicKey: "session:skill",
+        value: val,
+        source: "user",
+        sourceTurnId: input.turnId,
+        sourceMessageId: input.sourceMessageId,
+      });
     }
   }
 
@@ -443,9 +463,12 @@ export function captureSessionMemoryFromTurn(
   );
   if (filesOp) ops.push(filesOp);
 
+  // Never fall back to raw executedCommands check capture when formal verificationEvidence
+  // was evaluated (e.g. rejected for zeroTestsDetected, allTestsSkipped, stale, or failed).
+  const suppressCheckFallback = Boolean(receiptOp) || Boolean(input.verificationEvidence);
   const cmdOps = buildExecutedCommandOps(
     input.executedCommands,
-    Boolean(receiptOp),
+    suppressCheckFallback,
     input.turnId,
     input.knownSecrets
   );

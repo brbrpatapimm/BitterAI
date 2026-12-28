@@ -54,7 +54,13 @@ export function createToolEvents(effects: ChatStreamEffects, run: StreamRun): Re
       if (oauthItem && oauthItem.kind === "oauth_connection" && oauthItem.resourceUrl) {
         updateConvStream(run.streamKey, (cur) => ({
           ...cur,
-          tools: cur.tools.some((t) => t.id === oauthItem.id)
+          tools: cur.tools.some(
+            (t) =>
+              t.id === oauthItem.id ||
+              (t.kind === "oauth_connection" &&
+                ((oauthItem.mcpServerId && t.mcpServerId === oauthItem.mcpServerId) ||
+                  t.resourceUrl === oauthItem.resourceUrl))
+          )
             ? cur.tools
             : [...cur.tools, oauthItem],
         }));

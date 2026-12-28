@@ -6,7 +6,7 @@ import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { BrandAvatar } from "@/components/ui/tabler-icons";
-import { openInAppBrowser } from "@/lib/tauri";
+import { openExternalUrl, openInAppBrowser } from "@/lib/tauri";
 
 interface PublicOAuthItem {
   id: string;
@@ -37,18 +37,49 @@ export function OAuthVaultSection() {
   const [customScope, setCustomScope] = React.useState("");
   const [connectingCustom, setConnectingCustom] = React.useState(false);
 
+  const mountedRef = React.useRef(true);
+  const pollTimersRef = React.useRef<Map<string, ReturnType<typeof setInterval>>>(new Map());
+
+  const clearTimerKey = React.useCallback((key: string) => {
+    const existing = pollTimersRef.current.get(key);
+    if (existing) {
+      clearInterval(existing);
+      pollTimersRef.current.delete(key);
+    }
+  }, []);
+
+  React.useEffect(() => {
+    mountedRef.current = true;
+    const timers = pollTimersRef.current;
+    return () => {
+      mountedRef.current = false;
+      for (const timer of timers.values()) clearInterval(timer);
+      timers.clear();
+    };
+  }, []);
+
+  const resetCustomForm = React.useCallback(() => {
+    setCustomName("");
+    setCustomResourceUrl("");
+    setCustomClientId("");
+    setCustomClientSecret("");
+    setCustomAuthUrl("");
+    setCustomTokenUrl("");
+    setCustomScope("");
+  }, []);
+
   const fetchConnections = React.useCallback(async () => {
     try {
       const res = await fetch("/api/oauth/status", { cache: "no-store" });
-      if (!res.ok) return;
+      if (!res.ok || !mountedRef.current) return;
       const data = (await res.json()) as { connections?: PublicOAuthItem[] };
-      if (Array.isArray(data.connections)) {
+      if (Array.isArray(data.connections) && mountedRef.current) {
         setConnections(data.connections);
       }
     } catch {
       // Non-fatal UI load failure
     } finally {
-      setLoading(false);
+      if (mountedRef.current) setLoading(false);
     }
   }, []);
 
@@ -58,50 +89,77 @@ export function OAuthVaultSection() {
 
   React.useEffect(() => {
     if (typeof window === "undefined") return;
-    const onConnected = () => void fetchConnections();
-    window.addEventListener("bitter:oauth_connected", onConnected);
-    return () => window.removeEventListener("bitter:oauth_connected", onConnected);
+    const onChanged = () => void fetchConnections();
+    window.addEventListener("bitter:oauth_connected", onChanged);
+    window.addEventListener("bitter:oauth_changed", onChanged);
+    return () => {
+      window.removeEventListener("bitter:oauth_connected", onChanged);
+      window.removeEventListener("bitter:oauth_changed", onChanged);
+    };
   }, [fetchConnections]);
 
   const pollUntilDone = React.useCallback(
-    (state: string, label: string) => {
+    (params: { state: string; label: string; flowKey: string; targetConnId?: string; isCustom?: boolean }) => {
+      clearTimerKey(params.flowKey);
       const startedAt = Date.now();
+      let inFlight = false;
+
+      const clearBusy = () => {
+        if (!mountedRef.current) return;
+        if (params.isCustom) setConnectingCustom(false);
+        if (params.targetConnId) {
+          setBusyId((cur) => (cur === params.targetConnId ? null : cur));
+        }
+      };
+
       const timer = setInterval(async () => {
-        if (Date.now() - startedAt > 180_000) {
-          clearInterval(timer);
-          setBusyId(null);
-          setConnectingCustom(false);
+        if (!mountedRef.current) {
+          clearTimerKey(params.flowKey);
           return;
         }
+        if (Date.now() - startedAt > 180_000) {
+          clearTimerKey(params.flowKey);
+          clearBusy();
+          toast.error(`Sign-in timed out for ${params.label}`);
+          return;
+        }
+        if (inFlight) return;
+        inFlight = true;
         try {
-          const res = await fetch(`/api/oauth/status?state=${encodeURIComponent(state)}`, {
+          const res = await fetch(`/api/oauth/status?state=${encodeURIComponent(params.state)}`, {
             cache: "no-store",
           });
-          if (!res.ok) return;
+          if (!res.ok || !mountedRef.current) return;
           const data = (await res.json()) as {
             flowStatus?: string;
             connections?: PublicOAuthItem[];
             error?: string | null;
           };
+          if (!mountedRef.current) return;
           if (data.flowStatus === "connected") {
-            clearInterval(timer);
+            clearTimerKey(params.flowKey);
             if (Array.isArray(data.connections)) setConnections(data.connections);
-            setBusyId(null);
-            setConnectingCustom(false);
-            setShowCustomForm(false);
-            toast.success(`${label} connected`);
-          } else if (data.flowStatus === "error") {
-            clearInterval(timer);
-            setBusyId(null);
-            setConnectingCustom(false);
-            toast.error(data.error || `Failed to connect ${label}`);
+            clearBusy();
+            if (params.isCustom) {
+              resetCustomForm();
+              setShowCustomForm(false);
+            }
+            window.dispatchEvent(new CustomEvent("bitter:oauth_changed"));
+            toast.success(`${params.label} connected`);
+          } else if (data.flowStatus === "error" || data.flowStatus === "unknown") {
+            clearTimerKey(params.flowKey);
+            clearBusy();
+            toast.error(data.error || `Failed to connect ${params.label}`);
           }
         } catch {
           // Retry on next poll tick
+        } finally {
+          inFlight = false;
         }
       }, 1200);
+      pollTimersRef.current.set(params.flowKey, timer);
     },
-    []
+    [clearTimerKey, resetCustomForm]
   );
 
   const handleReconnect = async (conn: PublicOAuthItem) => {
@@ -127,18 +185,26 @@ export function OAuthVaultSection() {
       };
       if (!data.ok || !data.authorizationUrl || !data.state) {
         toast.error(data.error || "Could not start OAuth reconnect.");
-        setBusyId(null);
+        if (mountedRef.current) setBusyId((cur) => (cur === conn.id ? null : cur));
         return;
       }
-      await openInAppBrowser({
+      const opened = await openInAppBrowser({
         url: data.authorizationUrl,
         title: `Sign in — ${conn.name}`,
         windowKey: `oauth_${conn.id}`,
       });
-      pollUntilDone(data.state, conn.name);
+      if (!opened.ok) {
+        toast.warning("Popup blocked. Opening sign-in in system browser.", {
+          action: {
+            label: "Open",
+            onClick: () => void openExternalUrl(data.authorizationUrl!),
+          },
+        });
+      }
+      pollUntilDone({ state: data.state, label: conn.name, flowKey: conn.id, targetConnId: conn.id });
     } catch {
       toast.error("Failed to start OAuth reconnect.");
-      setBusyId(null);
+      if (mountedRef.current) setBusyId((cur) => (cur === conn.id ? null : cur));
     }
   };
 
@@ -150,13 +216,22 @@ export function OAuthVaultSection() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ connectionId: conn.id }),
       });
-      const data = (await res.json()) as { connections?: PublicOAuthItem[] };
-      if (Array.isArray(data.connections)) setConnections(data.connections);
+      const data = (await res.json().catch(() => ({}))) as {
+        ok?: boolean;
+        error?: string;
+        connections?: PublicOAuthItem[];
+      };
+      if (!res.ok || !data.ok) {
+        toast.error(data.error || "Failed to disconnect account.");
+        return;
+      }
+      if (Array.isArray(data.connections) && mountedRef.current) setConnections(data.connections);
+      window.dispatchEvent(new CustomEvent("bitter:oauth_changed"));
       toast.success(`${conn.name} disconnected`);
     } catch {
       toast.error("Failed to disconnect account.");
     } finally {
-      setBusyId(null);
+      if (mountedRef.current) setBusyId((cur) => (cur === conn.id ? null : cur));
     }
   };
 
@@ -191,18 +266,31 @@ export function OAuthVaultSection() {
       };
       if (!data.ok || !data.authorizationUrl || !data.state) {
         toast.error(data.error || "Could not start custom OAuth flow.");
-        setConnectingCustom(false);
+        if (mountedRef.current) setConnectingCustom(false);
         return;
       }
-      await openInAppBrowser({
+      const opened = await openInAppBrowser({
         url: data.authorizationUrl,
         title: `Sign in — ${data.brandName || customName || "OAuth"}`,
         windowKey: `oauth_custom_${Date.now()}`,
       });
-      pollUntilDone(data.state, data.brandName || customName || "OAuth");
+      if (!opened.ok) {
+        toast.warning("Popup blocked. Click Open to continue in system browser.", {
+          action: {
+            label: "Open",
+            onClick: () => void openExternalUrl(data.authorizationUrl!),
+          },
+        });
+      }
+      pollUntilDone({
+        state: data.state,
+        label: data.brandName || customName || "OAuth",
+        flowKey: "__custom__",
+        isCustom: true,
+      });
     } catch {
       toast.error("Failed to start custom OAuth connection.");
-      setConnectingCustom(false);
+      if (mountedRef.current) setConnectingCustom(false);
     }
   };
 

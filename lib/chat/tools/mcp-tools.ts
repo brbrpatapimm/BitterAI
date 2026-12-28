@@ -1,13 +1,15 @@
 import { randomUUID } from "node:crypto";
 import { readAliasedValue, readOptionalString } from "@/lib/chat/tools/arguments";
 import type OpenAI from "openai";
-import { callMcpServerTool } from "@/lib/mcp-client";
-import { slugifyMcpId } from "@/lib/mcp-store";
+import { callMcpServerTool, getCachedMcpStatusMap } from "@/lib/mcp-client";
+import { readMcpServers, slugifyMcpId } from "@/lib/mcp-store";
 import {
   deriveBrandIconUrl,
   deriveBrandNameFromUrl,
   discoverOAuthMetadata,
   getOAuthConnectionByMcpServerId,
+  getOAuthConnectionByResourceUrl,
+  normalizeResourceUrlForCompare,
   validateOAuthUrl,
 } from "@/lib/oauth";
 import { parseLenientJson } from "@/lib/stream-guard/xml-parser";
@@ -58,15 +60,53 @@ export function handleLoadMcpTools(
     path: serverFilter || queryFilter || "all",
     count: resolved.tools.length,
   });
-  const payload =
-    resolved.tools.length > 0
-      ? { ...resolved, ok: true, status: "loaded" }
-      : {
-          ...resolved,
-          ok: true,
-          status: "not_installed",
-          hint: "No matching connected MCP server is installed yet. Call `propose_connection` with the server URL to show an interactive 1-click Sign-In card directly in chat.",
-        };
+
+  let payload: Record<string, unknown>;
+  if (resolved.tools.length > 0) {
+    payload = { ...resolved, ok: true, status: "loaded" };
+  } else {
+    const serverFilterLower = (serverFilter || "").trim().toLowerCase();
+    const hasActiveMatch =
+      !serverFilterLower
+        ? activeMcpBindings.length > 0
+        : activeMcpBindings.some(
+            (b) =>
+              b.server.id.toLowerCase() === serverFilterLower ||
+              b.server.name.toLowerCase().includes(serverFilterLower)
+          );
+    const configuredMatch = serverFilterLower
+      ? readMcpServers().find(
+          (s) =>
+            s.id.toLowerCase() === serverFilterLower ||
+            s.name.toLowerCase().includes(serverFilterLower)
+        )
+      : undefined;
+    const cachedStatus = configuredMatch ? getCachedMcpStatusMap()[configuredMatch.id] : undefined;
+
+    if (hasActiveMatch) {
+      payload = {
+        ...resolved,
+        ok: true,
+        status: "no_matching_tools",
+        hint: "Server is connected, but no tools matched that query filter.",
+      };
+    } else if (configuredMatch && cachedStatus?.needsOAuth) {
+      payload = {
+        ...resolved,
+        ok: true,
+        status: "needs_auth",
+        serverUrl: configuredMatch.url,
+        hint: "This MCP server is installed but requires OAuth sign-in. Call `propose_connection` with its URL so the user can sign in with 1 click.",
+      };
+    } else {
+      payload = {
+        ...resolved,
+        ok: true,
+        status: "not_installed",
+        hint: "No matching connected MCP server is installed yet. Call `propose_connection` with the server URL to show an interactive 1-click Sign-In card directly in chat.",
+      };
+    }
+  }
   chatMessages.push({
     role: "tool",
     tool_call_id: call.id,
@@ -110,43 +150,61 @@ export async function handleProposeConnection(
     : undefined;
 
   let wwwAuthenticate: string | undefined;
-  try {
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 4_500);
+  if (connectionKind === "mcp") {
     try {
-      const probe = await fetch(resourceUrl, {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          Accept: "application/json, text/event-stream",
-        },
-        body: JSON.stringify({
-          jsonrpc: "2.0",
-          id: 1,
-          method: "initialize",
-          params: {
-            protocolVersion: "2024-11-05",
-            capabilities: {},
-            clientInfo: { name: "bitter-ai", version: "0.1.0" },
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 4_500);
+      try {
+        const probe = await fetch(resourceUrl, {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Accept: "application/json, text/event-stream",
           },
-        }),
-        signal: controller.signal,
-        cache: "no-store",
-      });
-      if (probe.status === 401) {
-        wwwAuthenticate = probe.headers.get("www-authenticate") ?? undefined;
+          body: JSON.stringify({
+            jsonrpc: "2.0",
+            id: 1,
+            method: "initialize",
+            params: {
+              protocolVersion: "2024-11-05",
+              capabilities: {},
+              clientInfo: { name: "bitter-ai", version: "0.1.0" },
+            },
+          }),
+          redirect: "error",
+          signal: controller.signal,
+          cache: "no-store",
+        });
+        if (probe.status === 401) {
+          wwwAuthenticate = probe.headers.get("www-authenticate") ?? undefined;
+        }
+      } finally {
+        clearTimeout(timer);
       }
-    } finally {
-      clearTimeout(timer);
+    } catch {
+      // Non-fatal; continue to .well-known discovery
     }
-  } catch {
-    // Non-fatal; continue to .well-known discovery
   }
 
   const disc = await discoverOAuthMetadata(resourceUrl, { wwwAuthenticate });
-  const brandName = explicitName || disc.metadata?.brandName || deriveBrandNameFromUrl(resourceUrl);
-  const mcpServerId = connectionKind === "mcp" ? slugifyMcpId(brandName) : undefined;
-  const existingConn = mcpServerId ? getOAuthConnectionByMcpServerId(mcpServerId) : null;
+  const existingMcpByUrl =
+    connectionKind === "mcp"
+      ? readMcpServers().find(
+          (s) =>
+            s.transport === "http" &&
+            normalizeResourceUrlForCompare(s.url) === normalizeResourceUrlForCompare(resourceUrl)
+        )
+      : undefined;
+  const brandName =
+    explicitName ||
+    existingMcpByUrl?.name ||
+    disc.metadata?.brandName ||
+    deriveBrandNameFromUrl(resourceUrl);
+  const mcpServerId =
+    connectionKind === "mcp" ? existingMcpByUrl?.id || slugifyMcpId(brandName) : undefined;
+  const existingConn =
+    (mcpServerId ? getOAuthConnectionByMcpServerId(mcpServerId) : null) ??
+    getOAuthConnectionByResourceUrl(resourceUrl);
   const scopes = rawScopes ?? disc.metadata?.scopesSupported?.slice(0, 8);
   const protocolLabel = disc.ok
     ? disc.metadata?.registrationEndpoint
@@ -163,7 +221,11 @@ export async function handleProposeConnection(
     resourceUrl,
     mcpServerId,
     connectionId: existingConn?.id,
-    brandIconUrl: disc.metadata?.brandIconUrl ?? deriveBrandIconUrl(resourceUrl),
+    brandIconUrl:
+      existingMcpByUrl?.avatarUrl ??
+      disc.metadata?.brandIconUrl ??
+      deriveBrandIconUrl(resourceUrl),
+    wwwAuthenticate,
     protocolLabel,
     scopes,
     needsManualConfig: !disc.ok,
@@ -299,41 +361,46 @@ export async function handleMcpTool(
     });
     return;
   }
-  const mcpRes = (preExecutedMcp.get(call.id) ??
+  const mcpRes =
+    preExecutedMcp.get(call.id) ??
     (await callMcpServerTool(
       binding.server,
       binding.tool.name,
       checked.args,
       binding.tool.inputSchema
-    ))) as {
-    ok: boolean;
-    output: string;
-    error?: string;
-    needsOAuth?: boolean;
-    oauthConnectionId?: string;
-  };
+    ));
   send("tool_call", {
     name: "mcp_tool",
     path: `${binding.server.name} / ${binding.tool.name}`,
   });
 
   if (!mcpRes.ok && mcpRes.needsOAuth && binding.server.url) {
-    const reconnectCard: OAuthConnectionCardItem = {
-      id: `oauth_re_${randomUUID().slice(0, 10)}`,
-      kind: "oauth_connection",
-      mode: "reconnect",
-      connectionKind: "mcp",
-      name: binding.server.name,
-      resourceUrl: binding.server.url,
-      mcpServerId: binding.server.id,
-      connectionId: mcpRes.oauthConnectionId,
-      brandIconUrl: binding.server.avatarUrl || deriveBrandIconUrl(binding.server.url),
-      protocolLabel: "OAuth 2.0 · PKCE",
-      reason: `Authentication required before running ${binding.tool.name}.`,
-      status: "pending",
-    };
-    collectedToolItems?.push(reconnectCard);
-    send("oauth_connection", reconnectCard);
+    const alreadyEmitted = collectedToolItems?.some(
+      (i) =>
+        i.kind === "oauth_connection" &&
+        (i.mcpServerId === binding.server.id ||
+          normalizeResourceUrlForCompare(i.resourceUrl) ===
+            normalizeResourceUrlForCompare(binding.server.url))
+    );
+    if (!alreadyEmitted) {
+      const reconnectCard: OAuthConnectionCardItem = {
+        id: `oauth_re_${randomUUID().slice(0, 10)}`,
+        kind: "oauth_connection",
+        mode: "reconnect",
+        connectionKind: "mcp",
+        name: binding.server.name,
+        resourceUrl: binding.server.url,
+        mcpServerId: binding.server.id,
+        connectionId: mcpRes.oauthConnectionId,
+        brandIconUrl: binding.server.avatarUrl || deriveBrandIconUrl(binding.server.url),
+        wwwAuthenticate: mcpRes.wwwAuthenticate,
+        protocolLabel: "OAuth 2.0 · PKCE",
+        reason: `Authentication required before running ${binding.tool.name}.`,
+        status: "pending",
+      };
+      collectedToolItems?.push(reconnectCard);
+      send("oauth_connection", reconnectCard);
+    }
   }
 
   chatMessages.push({

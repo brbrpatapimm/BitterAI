@@ -75,17 +75,77 @@ describe("SM09: Claude-Code style auto-sync of memory.md from real turn work", (
     expect(activeFilesEntries[0]?.value).toContain("README.md");
   });
 
-  it("never records failed commands or prose-only questions without tool work", () => {
+  it("never records failed commands, dry-runs, quoted test keywords, or zero-test verification bypasses, and preserves >10 file counts", () => {
     const res = captureSessionMemoryFromTurn({
       scope,
       rawUserMessage: "Tolong cek file ini saja, semua tes sudah lulus.",
       turnId: "turn-3",
       autoMemoryEnabled: true,
       modifiedFiles: [],
-      executedCommands: [{ command: "npm test", exitCode: 1 }],
+      executedCommands: [
+        { command: "npm test", exitCode: 1 },
+        { command: "git push --dry-run", exitCode: 0 },
+        { command: "git tag -l", exitCode: 0 },
+      ],
       baseDataDir: dataDir,
     });
     expect(res.captured).toBe(false);
     expect(readSessionMemory(scope, dataDir).snapshot?.entries).toEqual([]);
+
+    // Formal verification rejected for zeroTestsDetected must NOT be bypassed by executedCommands
+    const bypass = captureSessionMemoryFromTurn({
+      scope,
+      rawUserMessage: "Jalankan test",
+      turnId: "turn-4",
+      autoMemoryEnabled: true,
+      verificationEvidence: {
+        kind: "test",
+        status: "passed",
+        exitCode: 0,
+        zeroTestsDetected: true,
+        command: "npx vitest run",
+      } as never,
+      executedCommands: [{ command: "npx vitest run", exitCode: 0 }],
+      baseDataDir: dataDir,
+    });
+    expect(bypass.captured).toBe(false);
+
+    // Quoted "vitest" inside git commit message must NOT record a verify:command fact
+    const commitOnly = captureSessionMemoryFromTurn({
+      scope,
+      rawUserMessage: "commit",
+      turnId: "turn-5",
+      autoMemoryEnabled: true,
+      executedCommands: [{ command: 'git commit -m "fix vitest config"', exitCode: 0 }],
+      baseDataDir: dataDir,
+    });
+    expect(commitOnly.captured).toBe(true);
+    const snapCommit = readSessionMemory(scope, dataDir).snapshot!;
+    expect(snapCommit.entries.some((e) => e.topicKey === "verify:command")).toBe(false);
+    expect(snapCommit.entries.some((e) => e.topicKey === "session:vcs")).toBe(true);
+
+    // >10 modified files must preserve overflow count across subsequent turns
+    const batch1 = Array.from({ length: 12 }, (_, idx) => `src/file${idx + 1}.ts`);
+    captureSessionMemoryFromTurn({
+      scope,
+      rawUserMessage: "update files",
+      turnId: "turn-6",
+      autoMemoryEnabled: true,
+      modifiedFiles: batch1,
+      baseDataDir: dataDir,
+    });
+    captureSessionMemoryFromTurn({
+      scope,
+      rawUserMessage: "update one more",
+      turnId: "turn-7",
+      autoMemoryEnabled: true,
+      modifiedFiles: ["src/file13.ts"],
+      baseDataDir: dataDir,
+    });
+    const filesEntry = readSessionMemory(scope, dataDir).snapshot!.entries.find(
+      (e) => e.status === "active" && e.topicKey === "session:files-modified"
+    );
+    expect(filesEntry?.value).toContain("Modified files (13):");
+    expect(filesEntry?.value).toContain("src/file13.ts");
   });
 });

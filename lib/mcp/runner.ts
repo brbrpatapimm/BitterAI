@@ -2,7 +2,7 @@ import "server-only";
 import { readMcpServers, type McpServerConfig } from "@/lib/mcp-store";
 import { reportSwallowedError } from "@/lib/metrics/swallowed-errors";
 import { runHttpMcpSequence } from "./http-transport";
-import { inspectInFlight, toolsCache } from "./state";
+import { getMcpCacheGeneration, inspectInFlight, toolsCache } from "./state";
 import { runStdioMcpSequence } from "./stdio-transport";
 import {
   appendMcpLog,
@@ -31,6 +31,7 @@ export async function inspectMcpServer(server: McpServerConfig, forceRefresh = f
     if (existing) return existing;
   }
 
+  const startGen = getMcpCacheGeneration(server.id);
   const task = (async (): Promise<McpInspectionResult> => {
     const t0 = Date.now();
     try {
@@ -58,7 +59,9 @@ export async function inspectMcpServer(server: McpServerConfig, forceRefresh = f
         ...(initMeta.brandIconUrl ? { brandIconUrl: initMeta.brandIconUrl } : {}),
         latencyMs: Date.now() - t0,
       };
-      toolsCache.set(server.id, { result, fetchedAt: Date.now() });
+      if (getMcpCacheGeneration(server.id) === startGen) {
+        toolsCache.set(server.id, { result, fetchedAt: Date.now() });
+      }
       appendMcpLog("INFO", server.id, `Connected (${server.transport}) in ${result.latencyMs}ms · ${tools.length} tools`);
       return result;
     } catch (err) {
@@ -79,7 +82,9 @@ export async function inspectMcpServer(server: McpServerConfig, forceRefresh = f
             }
           : {}),
       };
-      toolsCache.set(server.id, { result, fetchedAt: Date.now() });
+      if (getMcpCacheGeneration(server.id) === startGen) {
+        toolsCache.set(server.id, { result, fetchedAt: Date.now() });
+      }
       const ttlMs = getMcpCacheTtlMs(server, false);
       const ttlLabel = ttlMs < 60_000 ? `${Math.round(ttlMs / 1000)}s` : `${Math.round(ttlMs / 60_000)}m`;
       const isLocalLoopback = ttlMs === LOCAL_FAILED_CACHE_TTL_MS;
@@ -133,6 +138,19 @@ export async function callMcpServerTool(
     return { ok: true, output: compactMcpToolOutput(JSON.stringify(res ?? {}), MCP_TOOL_OUTPUT_MAX_CHARS) };
   } catch (err) {
     if (err instanceof McpAuthRequiredError) {
+      toolsCache.set(server.id, {
+        result: {
+          serverId: server.id,
+          ok: false,
+          tools: [],
+          latencyMs: 0,
+          error: err.message,
+          needsOAuth: true,
+          wwwAuthenticate: err.wwwAuthenticate,
+          oauthConnectionId: err.oauthConnectionId,
+        },
+        fetchedAt: Date.now(),
+      });
       return {
         ok: false,
         output: "",

@@ -211,6 +211,7 @@ fn terminate_owned_children_and_cleanup(app: &tauri::AppHandle) {
             terminate_child_tree(&mut child);
         }
     }
+    browser::close_all_in_app_browsers(app);
     if let Ok(mut tray_guard) = app.state::<TrayHandle>().0.lock() {
         let _ = tray_guard.take();
     }
@@ -244,6 +245,7 @@ fn main() {
                     match lifecycle.handle_window_close_request() {
                         CloseAction::HideToTray => {
                             api.prevent_close();
+                            browser::close_all_in_app_browsers(window.app_handle());
                             let _ = window.hide();
                         }
                         CloseAction::KeepVisibleTrayUnavailable => {

@@ -1,7 +1,9 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { resolveAuth } from "@/lib/auth";
+import { isLocalDesktopRuntime } from "@/lib/local-fs";
 import { startUniversalOAuthFlow } from "@/lib/oauth";
+import { getTrustedOrigin } from "@/lib/request-security";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -25,7 +27,13 @@ const startSchema = z.object({
 });
 
 export async function POST(request: Request) {
-  const auth = await resolveAuth();
+  if (!isLocalDesktopRuntime()) {
+    return NextResponse.json(
+      { ok: false, error: "Local desktop mode required." },
+      { status: 403, headers: NO_STORE }
+    );
+  }
+  const auth = await resolveAuth(request);
   if (!auth) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401, headers: NO_STORE });
   }
@@ -38,7 +46,7 @@ export async function POST(request: Request) {
     );
   }
 
-  const origin = new URL(request.url).origin;
+  const origin = getTrustedOrigin(request);
   const result = await startUniversalOAuthFlow({
     origin,
     ...parsed.data,

@@ -49,6 +49,7 @@ export async function registerDynamicOAuthClient(params: {
         token_endpoint_auth_method: "none",
         ...(params.scope?.trim() ? { scope: params.scope.trim() } : {}),
       }),
+      redirect: "error",
       signal: controller.signal,
       cache: "no-store",
     });
@@ -81,7 +82,9 @@ export async function registerDynamicOAuthClient(params: {
   } catch (err) {
     return {
       ok: false,
-      error: err instanceof Error ? err.message : "Dynamic client registration failed.",
+      error: redactOAuthErrorText(
+        err instanceof Error ? err.message : "Dynamic client registration failed."
+      ),
     };
   } finally {
     clearTimeout(timer);
