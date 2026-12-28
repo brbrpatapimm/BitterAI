@@ -905,21 +905,25 @@ export function createStarterBitterMd(cwd: string): { ok: boolean; docId: string
  */
 export function buildDynamicSessionDocsBlock(
   conversationId?: string,
-  baseDataDir?: string
+  baseDataDir?: string,
+  maxChars: number = MAX_DYNAMIC_DOCS_CONTEXT_CHARS
 ): string {
   if (!conversationId) return "";
+  const effectiveMax = Math.max(0, Math.min(MAX_DYNAMIC_DOCS_CONTEXT_CHARS, maxChars));
+  if (effectiveMax === 0) return "";
   const parts: string[] = [];
   const stateBlock = buildDynamicSessionStateBlock(conversationId, baseDataDir);
   if (stateBlock) parts.push(stateBlock);
 
+  const sectionCap = effectiveMax < MAX_DYNAMIC_DOCS_CONTEXT_CHARS ? 420 : 600;
   const taskDoc = readSessionDoc(conversationId, "task", baseDataDir);
   if (taskDoc) {
-    parts.push(`<session_task>\n${taskDoc.slice(0, 600)}\n</session_task>`);
+    parts.push(`<session_task>\n${taskDoc.slice(0, sectionCap)}\n</session_task>`);
   }
 
   const planDoc = readSessionDoc(conversationId, "plan", baseDataDir);
   if (planDoc) {
-    parts.push(`<session_plan>\n${planDoc.slice(0, 600)}\n</session_plan>`);
+    parts.push(`<session_plan>\n${planDoc.slice(0, sectionCap)}\n</session_plan>`);
   }
 
   const customDocs = listCustomSessionDocs(conversationId, baseDataDir).filter((d) => !d.legacyCustom);
@@ -933,7 +937,7 @@ export function buildDynamicSessionDocsBlock(
 
   const joined = parts.join("\n").trim();
   if (!joined) return "";
-  return joined.length > MAX_DYNAMIC_DOCS_CONTEXT_CHARS
-    ? `${joined.slice(0, MAX_DYNAMIC_DOCS_CONTEXT_CHARS - 4).trimEnd()}...`
-    : joined;
+  if (joined.length <= effectiveMax) return joined;
+  if (effectiveMax <= 3) return joined.slice(0, effectiveMax);
+  return `${joined.slice(0, effectiveMax - 4).trimEnd()}...`;
 }

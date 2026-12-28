@@ -426,6 +426,9 @@ export function compactToolItemsForDb<T extends object>(
     if (it.kind === "run_command" && typeof it.output === "string" && it.output.length > 500) {
       return { ...it, output: it.output.slice(0, 500) };
     }
+    if (it.kind === "mcp_tool" && typeof it.outputPreview === "string" && it.outputPreview.length > 120) {
+      return { ...it, outputPreview: it.outputPreview.slice(0, 120) };
+    }
     return it;
   }) as T[];
 }

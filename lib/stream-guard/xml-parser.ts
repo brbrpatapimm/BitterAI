@@ -118,12 +118,86 @@ function decodeXmlParamEntities(key: string, val: string): string {
     .replace(/&apos;|&#39;|&#x27;/gi, "'");
 }
 
-function stripUnmatchedTrailingContentTag(key: string, val: string): string {
-  if (key.toLowerCase() !== "content") return val;
-  if (!/(?:\r?\n|\s)<\/content>\s*$/i.test(val)) return val;
-  // Preserve legitimate HTML/XML files that actually contain an opening <content> tag
-  if (/<content\b[^>]*>/i.test(val)) return val;
-  return val.replace(/(?:\r?\n)?[ \t]*<\/content>\s*$/i, "");
+const STRIPPABLE_XML_WRAPPER_PARAM_KEYS = new Set([
+  "content",
+  "codecontent",
+  "code_content",
+  "file_content",
+  "filecontent",
+  "target",
+  "targetcontent",
+  "target_content",
+  "old_string",
+  "oldstring",
+  "old_text",
+  "oldtext",
+  "old_str",
+  "oldstr",
+  "replacement",
+  "replacementcontent",
+  "replacement_content",
+  "new_string",
+  "newstring",
+  "new_text",
+  "newtext",
+  "new_str",
+  "newstr",
+  "command",
+  "commandline",
+  "cmd",
+]);
+
+const TRAILING_CONTROL_CLOSERS = [
+  "parameter",
+  "function",
+  "tool_call",
+  "invoke",
+  "function_calls",
+  "calls",
+] as const;
+
+function escapeRegexLiteral(text: string): string {
+  return text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+function stripUnmatchedTrailingParamTag(key: string, val: string): string {
+  const keyLower = key.toLowerCase();
+  const wrapperTags: string[] = [];
+  if (STRIPPABLE_XML_WRAPPER_PARAM_KEYS.has(keyLower)) {
+    wrapperTags.push(key);
+    if (keyLower !== key) wrapperTags.push(keyLower);
+  }
+
+  let cur = val;
+  let changed = true;
+  let iterations = 0;
+  while (changed && iterations < 4) {
+    changed = false;
+    iterations += 1;
+    // Wrapper parameter tags match case-sensitively so PascalCase JSX/MSBuild tags (e.g. `</Target>`) are never stripped
+    for (const tag of wrapperTags) {
+      const escaped = escapeRegexLiteral(tag);
+      const trailingRe = new RegExp(`(?:(?:\\r?\\n)?[ \\t]*)?<\\/${escaped}\\s*>\\s*$`);
+      if (!trailingRe.test(cur)) continue;
+      const openRe = new RegExp(`<${escaped}\\b[^>]*>`);
+      if (openRe.test(cur)) continue;
+      cur = cur.replace(trailingRe, "");
+      changed = true;
+      break;
+    }
+    if (changed) continue;
+    for (const tag of TRAILING_CONTROL_CLOSERS) {
+      const escaped = escapeRegexLiteral(tag);
+      const trailingRe = new RegExp(`(?:(?:\\r?\\n)?[ \\t]*)?<\\/${escaped}\\s*>\\s*$`, "i");
+      if (!trailingRe.test(cur)) continue;
+      const openRe = new RegExp(`<${escaped}\\b[^>]*>`, "i");
+      if (openRe.test(cur)) continue;
+      cur = cur.replace(trailingRe, "");
+      changed = true;
+      break;
+    }
+  }
+  return cur;
 }
 
 function assignXmlParam(
@@ -132,7 +206,7 @@ function assignXmlParam(
   rawValue: string,
   forceString: boolean
 ): void {
-  const cleanedRaw = stripUnmatchedTrailingContentTag(
+  const cleanedRaw = stripUnmatchedTrailingParamTag(
     key,
     decodeXmlParamEntities(key, cleanXmlParamValue(rawValue))
   );
@@ -169,7 +243,7 @@ function parseUnclosedRemainderParams(remainder: string, args: Record<string, un
     });
   }
     const trailingCloseRe = new RegExp(
-      `(?:${XML_PARAM_CLOSE}|<\\/(?:\\s*(?:[｜|]\\s*){1,2}DSML\\s*(?:[｜|]\\s*){1,2})?(?:function|tool_call|invoke|function_calls|calls|content)\\s*>)\\s*$`,
+      `(?:${XML_PARAM_CLOSE}|<\\/(?:\\s*(?:[｜|]\\s*){1,2}DSML\\s*(?:[｜|]\\s*){1,2})?(?:function|tool_call|invoke|function_calls|calls)\\s*>)\\s*$`,
       "gi"
     );
   for (let i = 0; i < opens.length; i++) {
@@ -177,7 +251,10 @@ function parseUnclosedRemainderParams(remainder: string, args: Record<string, un
     const valueEnd = i + 1 < opens.length ? opens[i + 1].tagStart : remainder.length;
     let rawVal = remainder.slice(cur.valueStart, valueEnd).replace(trailingCloseRe, "");
     if (/>>\s*$/.test(rawVal)) rawVal = rawVal.replace(/>\s*$/, "");
-    const cleaned = decodeXmlParamEntities(cur.key, cleanXmlParamValue(rawVal));
+    const cleaned = stripUnmatchedTrailingParamTag(
+      cur.key,
+      decodeXmlParamEntities(cur.key, cleanXmlParamValue(rawVal))
+    );
     if (cleaned) assignXmlParam(args, cur.key, rawVal, cur.forceString);
   }
 }
@@ -194,7 +271,7 @@ function parseXmlParameters(body: string): Record<string, unknown> {
     const key = (m[1] || m[2] || m[3] || "").trim();
     const forceString = /string\s*=\s*["']?true["']?/i.test(m[4] || "");
     if (key) {
-      const cleaned = stripUnmatchedTrailingContentTag(
+      const cleaned = stripUnmatchedTrailingParamTag(
         key,
         decodeXmlParamEntities(key, cleanXmlParamValue(m[5]))
       );

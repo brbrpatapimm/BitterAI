@@ -296,6 +296,24 @@ function applySingleOp(params: {
       e.value.toLowerCase() === checked.value.toLowerCase()
   );
   if (dupActive) {
+    let supersededAny = false;
+    if (Array.isArray(op.alsoSupersedeTopicKeys) && op.alsoSupersedeTopicKeys.length > 0) {
+      const extraKeys = new Set(
+        op.alsoSupersedeTopicKeys
+          .filter((k): k is string => typeof k === "string" && k.trim().length > 0)
+          .map((k) => normalizeTopicKey(k))
+      );
+      extraKeys.delete(topicKey);
+      for (const existing of entries) {
+        if (existing.status === "active" && extraKeys.has(existing.topicKey)) {
+          if (origin === "auto" && existing.pinned && op.kind !== "correction") continue;
+          existing.status = "superseded";
+          existing.updatedAt = now;
+          supersededAny = true;
+        }
+      }
+    }
+    if (supersededAny) return { ok: true, changed: true };
     return { ok: true, changed: false, skipped: { topicKey, reason: "duplicate" } };
   }
 
@@ -310,10 +328,20 @@ function applySingleOp(params: {
           : "manual";
 
   let replacesId: string | undefined;
-  const supersedeKey = op.replacesTopicKey ? normalizeTopicKey(op.replacesTopicKey) : topicKey;
+  const supersedeKeys = new Set<string>();
   if (op.replacesTopicKey || op.kind === "correction") {
+    supersedeKeys.add(op.replacesTopicKey ? normalizeTopicKey(op.replacesTopicKey) : topicKey);
+  }
+  if (Array.isArray(op.alsoSupersedeTopicKeys)) {
+    for (const extraKey of op.alsoSupersedeTopicKeys) {
+      if (typeof extraKey === "string" && extraKey.trim()) {
+        supersedeKeys.add(normalizeTopicKey(extraKey));
+      }
+    }
+  }
+  if (supersedeKeys.size > 0) {
     for (const existing of entries) {
-      if (existing.status === "active" && existing.topicKey === supersedeKey) {
+      if (existing.status === "active" && supersedeKeys.has(existing.topicKey)) {
         if (origin === "auto" && existing.pinned && op.kind !== "correction") continue;
         existing.status = "superseded";
         existing.updatedAt = now;
@@ -332,6 +360,9 @@ function applySingleOp(params: {
     ...(origin === "auto" && op.sourceMessageId ? { sourceMessageId: op.sourceMessageId } : {}),
     ...(effectiveSource === "verified_tool" && op.receiptId ? { receiptId: op.receiptId } : {}),
     ...(effectiveSource === "verified_tool" && op.snapshotId ? { snapshotId: op.snapshotId } : {}),
+    ...(origin === "auto" && Array.isArray(op.trackedPaths) && op.trackedPaths.length > 0
+      ? { trackedPaths: op.trackedPaths.slice(0, 200) }
+      : {}),
     ...(replacesId ? { replacesId } : {}),
     status: "active",
     pinned: Boolean(op.pinned),

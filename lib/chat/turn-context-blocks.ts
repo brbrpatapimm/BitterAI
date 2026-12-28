@@ -7,8 +7,9 @@ import { buildRelevantHabitsPromptBlock } from "@/lib/habits-engine";
 import { buildTieredProjectDocsContext } from "@/lib/project-docs-index";
 import { buildDynamicSessionDocsBlock, MAX_DYNAMIC_DOCS_CONTEXT_CHARS } from "@/lib/session-docs";
 import { projectSessionMemoryForTurn } from "@/lib/session-memory/projector";
+import { readSessionMemory } from "@/lib/session-memory/store";
 import { NO_WORKSPACE_NAMESPACE } from "@/lib/session-memory/scope";
-import { isSessionMemoryEnabled } from "@/lib/session-memory/types";
+import { isSessionMemoryEnabled, MAX_SESSION_MEMORY_PROJECTION_CHARS } from "@/lib/session-memory/types";
 import {
   buildUnifiedInstructionStateFromMessages,
   isUnifiedInstructionStateEnabled,
@@ -79,8 +80,29 @@ export function loadTurnContextBlocks({
         toolProfile: classifiedToolProfile,
       })
       : { promptBlock: "", activeCount: 0, candidateCount: 0, ambiguousLegacyHabits: [] };
+  const sessionMemoryScope =
+    isSessionMemoryEnabled() && ownerId && conversationId
+      ? {
+          ownerId,
+          workspaceId: workspaceId || NO_WORKSPACE_NAMESPACE,
+          conversationId,
+          lineageId: "root",
+        }
+      : null;
+  const hasActiveSessionMemory = Boolean(
+    sessionMemoryScope &&
+      (() => {
+        const snap = readSessionMemory(sessionMemoryScope).snapshot;
+        return snap?.available && snap.mode !== "off" && snap.activeCount > 0;
+      })()
+  );
+  const dynamicDocsCap = hasActiveSessionMemory
+    ? MAX_DYNAMIC_DOCS_CONTEXT_CHARS - MAX_SESSION_MEMORY_PROJECTION_CHARS - 2
+    : MAX_DYNAMIC_DOCS_CONTEXT_CHARS;
   const rawDynamicSessionStateBlock =
-    isLocalMode && conversationId ? buildDynamicSessionDocsBlock(conversationId) : "";
+    isLocalMode && conversationId
+      ? buildDynamicSessionDocsBlock(conversationId, undefined, dynamicDocsCap)
+      : "";
   const rawAutoMemoryBlock = buildAutoMemoryPromptBlock(rawWorkspaceScope || undefined);
   const bitterMemoryBlock = buildBitterMemoryPromptBlock();
   const rawEpisodicMemoryRecall =
@@ -121,14 +143,9 @@ export function loadTurnContextBlocks({
   const autoMemoryBlock = resolvedBlocks.autoMemoryBlock;
   const dynamicSessionStateBlock = resolvedBlocks.sessionDocsBlock;
   const sessionMemoryProjection =
-    isSessionMemoryEnabled() && ownerId && conversationId
+    sessionMemoryScope
       ? projectSessionMemoryForTurn({
-          scope: {
-            ownerId,
-            workspaceId: workspaceId || NO_WORKSPACE_NAMESPACE,
-            conversationId,
-            lineageId: "root",
-          },
+          scope: sessionMemoryScope,
           turnId: `turn-${Date.now()}`,
           instructionState,
           existingDynamicDocsBlock: dynamicSessionStateBlock,

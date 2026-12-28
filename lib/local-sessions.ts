@@ -68,10 +68,19 @@ function summarizeToolCallsForLocalMirror(
       : [...rawToolCalls.slice(0, 75), ...rawToolCalls.slice(-(MAX_TOOL_SUMMARY - 75))];
   return sliced.map((item) => {
     const rec = (item && typeof item === "object" ? item : {}) as Record<string, unknown>;
+    const mcpDisplayName =
+      rec.kind === "mcp_tool" && typeof rec.serverName === "string" && typeof rec.toolName === "string"
+        ? `${rec.serverName}/${rec.toolName}`
+        : undefined;
     const summary: NonNullable<LocalSessionMessage["toolSummary"]>[number] = {
       kind: typeof rec.kind === "string" ? rec.kind : undefined,
-      name: typeof rec.name === "string" ? rec.name : undefined,
-      path: typeof rec.path === "string" ? rec.path : undefined,
+      name: mcpDisplayName ?? (typeof rec.name === "string" ? rec.name : undefined),
+      path:
+        typeof rec.path === "string"
+          ? rec.path
+          : rec.kind === "mcp_tool" && typeof rec.serverId === "string"
+            ? rec.serverId
+            : undefined,
       command:
         typeof rec.command === "string" ? rec.command.replace(/\s+/g, " ").trim().slice(0, 180) : undefined,
       status: typeof rec.status === "string" ? rec.status : undefined,

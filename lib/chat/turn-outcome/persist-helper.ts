@@ -4,7 +4,7 @@ import { randomUUID } from "crypto";
 import { evaluateTurnOutcome, type TurnCompletionOutcome } from "@/lib/prompt-queue";
 import { classifyTurnTaskKind, validateVerificationEvidenceScope } from "@/lib/chat/turn-outcome/decision";
 import { inspectTurnPatchEvidence } from "@/lib/chat/turn-outcome/evidence";
-import { analyzeTestIntegrity } from "@/lib/chat/turn-outcome/verifier";
+import { analyzeTestIntegrity, classifyVerificationCommand } from "@/lib/chat/turn-outcome/verifier";
 import type { TurnEvidenceManifest, TurnPartialDetails, VerificationEvidence } from "@/lib/chat/turn-outcome/types";
 import type { AgentToolItem } from "@/lib/types";
 import type { ToolTurnState } from "@/lib/chat/tools/context";
@@ -57,6 +57,9 @@ function summarizeToolCounts(
       if (item.status === "denied" || (typeof item.exitCode === "number" && item.exitCode !== 0)) {
         failed += 1;
       }
+    } else if (item.kind === "mcp_tool") {
+      total += 1;
+      if (item.status === "error") failed += 1;
     }
   }
   return { total: Math.max(total, failed), succeeded: Math.max(0, total - failed), failed };
@@ -149,8 +152,87 @@ function hasSuccessfulShellVcsAction(items: AgentToolItem[]): boolean {
   );
 }
 
-const SHELL_FILE_MUTATION_RE =
+export const SHELL_FILE_MUTATION_RE =
   /\b(?:Set-Content|Add-Content|Out-File|Copy-Item|Move-Item|Remove-Item)\b|\[(?:System\.)?IO\.File\]::Write(?:AllText|AllLines|AllBytes)|\b(?:fs\.)?(?:writeFile|appendFile)(?:Sync)?\s*\(|\bwrite_(?:text|bytes)\s*\(|\bopen\s*\([^)]*['"][wa]\+?['"]|\bsed\s+-i\b/i;
+
+const EXPLICIT_VERIFY_ALIAS_RE = /^(?:verify:(?:test|lint|typecheck|build|auto)|npm\s+run\s+check|pnpm\s+check|yarn\s+check)\b/i;
+
+/**
+ * Splits a shell command line on unquoted separators (`&&`, `||`, `;`, newline)
+ * so chained commands like `npm test && sed -i ...` preserve exact execution order.
+ */
+export function splitShellCommandSegments(rawCmd: string): string[] {
+  const segments: string[] = [];
+  let cur = "";
+  let quote: "'" | '"' | null = null;
+  let escaped = false;
+  for (let i = 0; i < rawCmd.length; i++) {
+    const ch = rawCmd[i];
+    if (escaped) {
+      cur += ch;
+      escaped = false;
+      continue;
+    }
+    if (ch === "\\" && quote !== "'") {
+      cur += ch;
+      escaped = true;
+      continue;
+    }
+    if (quote) {
+      cur += ch;
+      if (ch === quote) quote = null;
+      continue;
+    }
+    if (ch === "'" || ch === '"') {
+      quote = ch;
+      cur += ch;
+      continue;
+    }
+    const next = rawCmd[i + 1];
+    if ((ch === "&" && next === "&") || (ch === "|" && next === "|")) {
+      if (cur.trim()) segments.push(cur.trim());
+      cur = "";
+      i += 1;
+      continue;
+    }
+    if (ch === ";" || ch === "\n" || ch === "\r") {
+      if (cur.trim()) segments.push(cur.trim());
+      cur = "";
+      continue;
+    }
+    cur += ch;
+  }
+  if (cur.trim()) segments.push(cur.trim());
+  return segments;
+}
+
+export function isVerificationCommandSegment(segment: string): boolean {
+  const trimmed = segment.trim();
+  if (!trimmed) return false;
+  return classifyVerificationCommand(trimmed) !== "shell" || EXPLICIT_VERIFY_ALIAS_RE.test(trimmed);
+}
+
+export function analyzeShellMutationVsVerification(command: string): {
+  hasMutation: boolean;
+  hasVerify: boolean;
+  mutationAfterVerify: boolean;
+} {
+  const segments = splitShellCommandSegments(command);
+  let lastMutIdx = -1;
+  let lastVerIdx = -1;
+  for (let i = 0; i < segments.length; i++) {
+    const seg = segments[i];
+    const isMut = SHELL_FILE_MUTATION_RE.test(seg);
+    const isVer = isVerificationCommandSegment(seg);
+    if (isMut) lastMutIdx = i;
+    if (isVer && !isMut) lastVerIdx = i;
+  }
+  return {
+    hasMutation: lastMutIdx >= 0,
+    hasVerify: lastVerIdx >= 0,
+    mutationAfterVerify: lastMutIdx >= 0 && lastMutIdx > lastVerIdx,
+  };
+}
 
 function hasSuccessfulShellFileMutation(items: AgentToolItem[]): boolean {
   return items.some(
@@ -161,6 +243,25 @@ function hasSuccessfulShellFileMutation(items: AgentToolItem[]): boolean {
       typeof item.command === "string" &&
       SHELL_FILE_MUTATION_RE.test(item.command)
   );
+}
+
+function hasShellMutationAfterLastPassingVerify(items: AgentToolItem[]): boolean {
+  let lastVerifyOrder = -1;
+  let lastMutationOrder = -1;
+  let order = 0;
+  for (const item of items) {
+    if (item.kind !== "run_command" || item.status !== "executed" || item.exitCode !== 0 || typeof item.command !== "string") {
+      continue;
+    }
+    for (const seg of splitShellCommandSegments(item.command)) {
+      order += 1;
+      const isMut = SHELL_FILE_MUTATION_RE.test(seg);
+      const isVer = isVerificationCommandSegment(seg);
+      if (isMut) lastMutationOrder = order;
+      if (isVer && !isMut) lastVerifyOrder = order;
+    }
+  }
+  return lastMutationOrder > 0 && lastVerifyOrder > 0 && lastMutationOrder > lastVerifyOrder;
 }
 
 export function buildPersistedTurnOutcome(params: {
@@ -187,20 +288,34 @@ export function buildPersistedTurnOutcome(params: {
   } = params;
   const patchInspect = inspectTurnPatchEvidence(collectedToolItems, toolTurn.currentLocalCwd, canUseLocalFs);
   const testIntegrity = analyzeTestIntegrity(patchInspect.effectiveDiffs);
-  const verification = resolveVerificationEvidence(toolTurn, patchInspect.manifest.contentFingerprint, traceTurnId ?? null);
+  const rawVerification = resolveVerificationEvidence(toolTurn, patchInspect.manifest.contentFingerprint, traceTurnId ?? null);
+  const verification: VerificationEvidence =
+    rawVerification.status === "passed" &&
+    !rawVerification.stale &&
+    hasShellMutationAfterLastPassingVerify(collectedToolItems)
+      ? {
+          ...rawVerification,
+          stale: true,
+          reason: "Files changed via shell command after verification.",
+        }
+      : rawVerification;
   const appliedCount = patchInspect.manifest.effectiveAppliedPaths.length;
   const failedEdits = toolTurn.failedEditAttempts ?? 0;
   const { awaitingApproval, effectiveLoopBreaker, effectiveStuck } = resolveTurnGuardFlags(
     toolTurn, turnProgress, appliedCount, collectedToolItems, guardOverrides
   );
 
+  const hadUiReferences = collectedToolItems.some((i) => i.kind === "ui_references");
+  const shellFileMutation = hasSuccessfulShellFileMutation(collectedToolItems);
   const taskKind = classifyTurnTaskKind({
     message,
     isPlanMode,
     turnMode,
     hadFileEdits: toolTurn.hadFileEdits || appliedCount > 0,
     hadEditAttempt: Boolean(toolTurn.hadEditAttempt) || patchInspect.manifest.proposedPaths.length > 0,
+    hadShellFileMutation: shellFileMutation,
     hadVerification: verification.ranAt !== null,
+    hadUiReferences,
   });
   const partialDetails = buildPartialDetails(toolTurn, turnProgress, appliedCount);
 
@@ -227,7 +342,7 @@ export function buildPersistedTurnOutcome(params: {
     exitedByLimit: turnProgress.exitedByLimit,
     taskKind,
     effectiveAppliedCount: appliedCount,
-    shellFileMutation: hasSuccessfulShellFileMutation(collectedToolItems),
+    shellFileMutation,
     failedEditAttempts: failedEdits,
     rejectedProposalsCount: patchInspect.manifest.rejectedPaths.length,
     alreadySatisfied:

@@ -67,19 +67,25 @@ export function classifyTurnTaskKind(input: {
   turnMode?: string;
   hadFileEdits?: boolean;
   hadEditAttempt?: boolean;
+  hadShellFileMutation?: boolean;
   hadVerification?: boolean;
+  hadUiReferences?: boolean;
 }): TurnTaskKind {
   if (input.isPlanMode || input.turnMode === "plan") return "plan";
-  if (input.hadFileEdits || input.hadEditAttempt) return "edit";
+  if (input.hadFileEdits || input.hadEditAttempt || input.hadShellFileMutation) return "edit";
   const msg = (input.message || "").trim();
   if (PLAN_OR_NO_WRITE_RE.test(msg)) return "plan";
   if (VERIFY_ONLY_RE.test(msg)) return "verify";
   const msgForEditIntent = msg
     .replace(/\bjson\s+patch\b/gi, "")
     .replace(
-      /\b(?:buatkan|bikin(?:kan)?|make|create|write|give\s+me)\s+(?:a\s+|an\s+|the\s+|saya\s+|aku\s+|kita\s+)?(?:list|daftar|ringkasan|summary|tabel|table|rangkuman|opsi|options|saran|suggestions|rekomendasi|recommendations|analisa|analisis|analysis|perbandingan|comparison)(?:\s+nya|\s+saja|\s+dulu)?\b(?![^.?!\n]*\.[a-z0-9]{1,8}\b)/gi,
+      /\b(?:buatkan|bikin(?:kan)?|make|create|write|give\s+me)\s+(?:a\s+|an\s+|the\s+|saya\s+|aku\s+|kita\s+)?(?:\d+\s+)?(?:list|daftar|ringkasan|summary|tabel|table|rangkuman|opsi|options|saran|suggestions|rekomendasi|recommendations|analisa|analisis|analysis|perbandingan|comparison|referensi|references?|mockup|mockups?|konsep|concepts?|variasi|variations?|preview|wireframe|contoh|examples?)(?:\s+ui\/ux|\s+nya|\s+saja|\s+dulu|\s+lagi)?\b(?![^.?!\n]*\.[a-z0-9]{1,8}\b)/gi,
       ""
     );
+  const targetsConcreteFile = /\b[\w./-]+\.[a-z0-9]{1,8}\b/i.test(msg);
+  if (input.hadUiReferences && !(EDIT_REQUEST_RE.test(msgForEditIntent) && targetsConcreteFile)) {
+    return "plan";
+  }
   if (EDIT_REQUEST_RE.test(msgForEditIntent) && !QUESTION_LEAD_RE.test(msg)) return "edit";
   if (input.hadVerification && !msg) return "verify";
   return ANALYSIS_RE.test(msg) ? "analysis" : "question";
@@ -290,6 +296,16 @@ function evaluateCompletionOutcome(
 ): UnifiedTurnOutcome {
   if (meta.taskKind === "edit" && applied === 0) {
     if (signals.shellFileMutation) {
+      if (isFreshVerificationPass(verification)) {
+        return makeOutcome(meta, {
+          status: "verified",
+          normal: true,
+          queueAction: "continue",
+          pauseReason: null,
+          pauseDetail: null,
+          summary: "File changes applied via shell command and verified cleanly.",
+        });
+      }
       return makeOutcome(meta, {
         status: "completed_unverified",
         normal: true,
@@ -375,14 +391,20 @@ export function isOutcomeConsideredSuccess(
   return status === "verified" || status === "completed_unverified" || (status === "no_changes" && noChangesReason === "already_satisfied");
 }
 
-export function formatOutcomeStatusLabel(status: CanonicalTurnStatus): string {
+export function formatOutcomeStatusLabel(
+  status: CanonicalTurnStatus,
+  pauseReason?: LegacyPauseReason | string | null
+): string {
+  if (status === "blocked" && pauseReason === "awaiting_approval") {
+    return "Waiting for reply";
+  }
   return STATUS_LABELS[status];
 }
 
 export function reconcileFinalReplyWithOutcome(assistantText: string, outcome: UnifiedTurnOutcome): string {
   if (outcome.status === "verified") return assistantText;
   const trimmed = assistantText.trim();
-  if (!trimmed) return `[${formatOutcomeStatusLabel(outcome.status)}] ${outcome.summary}`;
+  if (!trimmed) return `[${formatOutcomeStatusLabel(outcome.status, outcome.pauseReason)}] ${outcome.summary}`;
   return FALSE_ALL_PASSED_RE.test(trimmed)
     ? `${trimmed}\n\n> **Status (${outcome.status}):** ${outcome.summary}`
     : assistantText;

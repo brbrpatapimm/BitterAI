@@ -42,6 +42,7 @@ export interface SessionMemoryEntry {
   receiptId?: string;
   snapshotId?: string;
   replacesId?: string;
+  trackedPaths?: string[];
   status: SessionMemoryEntryStatus;
   pinned: boolean;
   updatedAt: string;
@@ -92,11 +93,13 @@ export type SessionMemoryMutationOp =
       value: string;
       pinned?: boolean;
       replacesTopicKey?: string;
+      alsoSupersedeTopicKeys?: string[];
       source?: SessionMemoryEntrySource;
       sourceTurnId?: string;
       sourceMessageId?: string;
       receiptId?: string;
       snapshotId?: string;
+      trackedPaths?: string[];
     }
   | {
       type: "update";
