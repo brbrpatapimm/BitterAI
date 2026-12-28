@@ -47,6 +47,8 @@ export interface CaptureTurnSessionMemoryInput {
   message: string;
   agentPrefs: PreparedChatTurn["agentPrefs"];
   verificationEvidence?: import("@/lib/chat/turn-outcome/types").VerificationEvidence | null;
+  modifiedFiles?: string[];
+  executedCommands?: Array<{ command: string; exitCode: number }>;
   knownSecrets?: string[];
   aborted?: boolean;
   outcomeStatus?: "success" | "partial" | "error" | "aborted";
@@ -87,6 +89,8 @@ export function captureTurnSessionMemory(input: CaptureTurnSessionMemoryInput): 
       aborted: Boolean(input.aborted) || Boolean(input.signal?.aborted) || input.outcomeStatus === "aborted",
       outcomeStatus: input.outcomeStatus ?? "success",
       verificationEvidence: input.verificationEvidence ?? null,
+      modifiedFiles: input.modifiedFiles,
+      executedCommands: input.executedCommands,
       knownSecrets: input.knownSecrets,
       isStillAuthorized: () => {
         if (input.signal?.aborted) return false;
