@@ -1,6 +1,6 @@
 {
   "name": "bitter-ai",
-  "version": "0.16.0-beta.35",
+  "version": "0.16.0-beta.36",
   "license": "MIT",
   "description": "Windows desktop coding agent that edits repositories safely with checkpoints, local code indexing, and test verification.",
   "homepage": "https://github.com/brbrpatapimm/BitterAI#readme",
