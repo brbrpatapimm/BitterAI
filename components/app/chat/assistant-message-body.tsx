@@ -8,6 +8,7 @@ import { ResearchSourcesCard } from "@/components/app/research-sources-card";
 import { SubagentGroupCard } from "@/components/app/subagent-group-card";
 import { VisualDiffCard } from "@/components/app/visual-diff-card";
 import { UiReferenceChatCard } from "@/components/app/ui-reference-preview";
+import { OAuthConnectionCard } from "./oauth-connection-card";
 import { SmoothStreamingMarkdown } from "@/components/app/smooth-streaming-markdown";
 import type {
   AgentToolItem,
@@ -16,6 +17,7 @@ import type {
   ImagePreviewItem,
   LiveUpdateItem,
   MessageData,
+  OAuthConnectionCardItem,
   ResearchSourcesItem,
   UiReferenceShowcaseItem,
   VisualDiffItem,
@@ -105,6 +107,14 @@ export function AssistantMessageBody({
             isActiveInPanel={activeUiReferenceId === item.id}
             onOpenPreview={(target) => msgHandlersRef.current.onOpenUiReference?.(target)}
           />
+        ))}
+
+      {tools
+        .filter(
+          (item): item is OAuthConnectionCardItem => item.kind === "oauth_connection"
+        )
+        .map((item) => (
+          <OAuthConnectionCard key={item.id} item={item} />
         ))}
 
       {tools

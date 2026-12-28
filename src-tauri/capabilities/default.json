@@ -14,6 +14,8 @@
   "permissions": [
     "core:default",
     "allow-open-desktop-auth",
+    "allow-open-in-app-browser",
+    "allow-close-in-app-browser",
     "allow-focus-main-window",
     "allow-window-minimize",
     "allow-window-toggle-maximize",

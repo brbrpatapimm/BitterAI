@@ -2,7 +2,15 @@ import "server-only";
 import type { McpServerConfig } from "@/lib/mcp-store";
 import { reportSwallowedError } from "@/lib/metrics/swallowed-errors";
 import {
+  getOAuthConnection,
+  getOAuthConnectionByMcpServerId,
+  getOAuthConnectionByResourceUrl,
+  getValidOAuthAccessToken,
+  validateOAuthUrl,
+} from "@/lib/oauth";
+import {
   extractInitMetadata,
+  McpAuthRequiredError,
   MCP_PROTOCOL_VERSION,
   type JsonRpcResponse,
   type McpInitMetadata,
@@ -50,11 +58,50 @@ export async function runHttpMcpSequence<T>(
 ): Promise<T> {
   const targetUrl = server.url?.trim();
   if (!targetUrl) throw new Error("Missing MCP HTTP URL");
+  const targetCheck = validateOAuthUrl(targetUrl, { allowLoopbackHttp: true });
+  if (!targetCheck.ok || !targetCheck.url) {
+    throw new Error(targetCheck.error || "Invalid MCP HTTP URL");
+  }
+  const safeTargetUrl = targetCheck.url.toString();
+  const targetOrigin = targetCheck.url.origin;
 
   let nextId = 1;
   let sessionId: string | null = null;
 
-  const sendRequest = async (method: string, params?: Record<string, unknown>, isNotification = false): Promise<unknown> => {
+  const hasStaticAuthHeader = Object.keys(server.headers ?? {}).some(
+    (k) => k.toLowerCase() === "authorization"
+  );
+  const candidateConn =
+    (server.auth?.connectionId ? getOAuthConnection(server.auth.connectionId) : null) ??
+    getOAuthConnectionByMcpServerId(server.id) ??
+    getOAuthConnectionByResourceUrl(safeTargetUrl);
+
+  // Prevent OAuth Bearer exfiltration if a server's URL was swapped to a different origin
+  let resolvedConnectionId: string | undefined;
+  if (candidateConn) {
+    try {
+      if (new URL(candidateConn.resourceUrl).origin === targetOrigin) {
+        resolvedConnectionId = candidateConn.id;
+      }
+    } catch {
+      resolvedConnectionId = undefined;
+    }
+  }
+
+  const resolveBearerHeader = async (forceRefresh = false): Promise<string | null> => {
+    if (hasStaticAuthHeader || !resolvedConnectionId) return null;
+    const tok = await getValidOAuthAccessToken(resolvedConnectionId, { forceRefresh });
+    return tok.ok && tok.accessToken ? `Bearer ${tok.accessToken}` : null;
+  };
+
+  let activeBearer = await resolveBearerHeader(false);
+
+  const sendRequest = async (
+    method: string,
+    params?: Record<string, unknown>,
+    isNotification = false,
+    allowAuthRetry = true
+  ): Promise<unknown> => {
     const id = isNotification ? undefined : nextId++;
     const body = isNotification
       ? { jsonrpc: "2.0", method, ...(params ? { params } : {}) }
@@ -67,13 +114,35 @@ export async function runHttpMcpSequence<T>(
         "Content-Type": "application/json",
         Accept: "application/json, text/event-stream",
         ...(server.headers ?? {}),
+        ...(activeBearer && !hasStaticAuthHeader ? { Authorization: activeBearer } : {}),
         ...(sessionId ? { "Mcp-Session-Id": sessionId } : {}),
       };
-      const res = await fetch(targetUrl, {
-        method: "POST", headers, body: JSON.stringify(body), signal: controller.signal, cache: "no-store",
+      const res = await fetch(safeTargetUrl, {
+        method: "POST",
+        headers,
+        body: JSON.stringify(body),
+        redirect: "error",
+        signal: controller.signal,
+        cache: "no-store",
       });
       const returnedSession = res.headers.get("mcp-session-id");
       if (returnedSession) sessionId = returnedSession;
+
+      if (res.status === 401) {
+        if (allowAuthRetry && resolvedConnectionId && !hasStaticAuthHeader) {
+          const refreshed = await resolveBearerHeader(true);
+          if (refreshed) {
+            activeBearer = refreshed;
+            return await sendRequest(method, params, isNotification, false);
+          }
+        }
+        throw new McpAuthRequiredError(
+          server.id,
+          res.headers.get("www-authenticate"),
+          resolvedConnectionId
+        );
+      }
+
       if (isNotification) return null;
 
       const text = await res.text();

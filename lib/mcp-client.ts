@@ -6,6 +6,7 @@ export {
   MAX_ACTIVE_MCP_SERVERS,
   MAX_MCP_TOOLS_PER_SERVER,
   MAX_TOTAL_MCP_TOOLS,
+  McpAuthRequiredError,
   buildMcpFunctionName,
   normalizeMcpToolArgs,
   compactMcpToolOutput,

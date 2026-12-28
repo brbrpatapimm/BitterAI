@@ -30,6 +30,8 @@ const toolLabels = new Map([
   ["read_skill", "Reading skill"],
   ["save_memory", "Saving to memory"],
   ["mcp_tool", "Calling MCP tool"],
+  ["load_mcp_tools", "Inspecting MCP tools"],
+  ["propose_connection", "Preparing OAuth sign-in"],
   ["capture_screenshot", "Capturing desktop screen"],
   ["compare_screenshots", "Comparing visual diff"],
   ["inspect_app_ui", "Inspecting desktop app UI"],

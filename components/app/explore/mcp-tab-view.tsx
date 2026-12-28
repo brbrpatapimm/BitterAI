@@ -16,6 +16,7 @@ import { SelfMcpServerCard } from "./self-mcp-server-card";
 import { McpServerRow } from "./mcp-server-row";
 import { McpPresetsSection } from "./mcp-presets-section";
 import { DiscoveredMcpSection } from "./discovered-mcp-section";
+import { OAuthVaultSection } from "./oauth-vault-section";
 
 interface McpTabViewProps {
   query: string;
@@ -140,6 +141,8 @@ export function McpTabView({
           </div>
         )}
       </div>
+
+      <OAuthVaultSection />
 
       <McpPresetsSection
         presets={mcpPresets}

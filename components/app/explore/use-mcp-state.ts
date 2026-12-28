@@ -93,6 +93,19 @@ export function useMcpState(localCwd: string) {
     }
   }, [localCwd, applyMcpResponse]);
 
+  React.useEffect(() => {
+    if (typeof window === "undefined") return;
+    const onOAuthChanged = () => {
+      void loadMcp();
+    };
+    window.addEventListener("bitter:oauth_connected", onOAuthChanged);
+    window.addEventListener("bitter:oauth_changed", onOAuthChanged);
+    return () => {
+      window.removeEventListener("bitter:oauth_connected", onOAuthChanged);
+      window.removeEventListener("bitter:oauth_changed", onOAuthChanged);
+    };
+  }, [loadMcp]);
+
   const openAddMcpDialog = React.useCallback(
     (prefill?: Partial<McpServerClient | MarketplaceMcpClient>) => {
       const isEdit = Boolean(prefill && "source" in prefill && prefill.id);

@@ -12,11 +12,13 @@ import { ResearchSourcesCard, VaneSearchingLiveCard } from "@/components/app/res
 import { SubagentGroupCard } from "@/components/app/subagent-group-card";
 import { VisualDiffCard } from "@/components/app/visual-diff-card";
 import { UiReferenceChatCard } from "@/components/app/ui-reference-preview";
+import { OAuthConnectionCard } from "./oauth-connection-card";
 import { SmoothStreamingMarkdown } from "@/components/app/smooth-streaming-markdown";
 import { springs } from "@/lib/motion";
 import type {
   ImagePreviewItem,
   LiveUpdateItem,
+  OAuthConnectionCardItem,
   ResearchSourcesItem,
   UiReferenceShowcaseItem,
   VisualDiffItem,
@@ -99,6 +101,7 @@ export function LiveAssistantMessage({ props, scroll, markdownComponents }: {
         item.kind === "research_sources" ||
         item.kind === "follow_up_chips" ||
         item.kind === "ui_references" ||
+        item.kind === "oauth_connection" ||
         item.kind === "live_update" ||
         item.kind === "turn_outcome"
       )
@@ -236,6 +239,15 @@ export function LiveAssistantMessage({ props, scroll, markdownComponents }: {
             isActiveInPanel={activeUiReferenceId === item.id}
             onOpenPreview={(target) => onOpenUiReference?.(target)}
           />
+        ))}
+
+      {/* Live Brand-Aware OAuth / MCP Sign-In Cards */}
+      {streamingTools
+        .filter(
+          (item): item is OAuthConnectionCardItem => item.kind === "oauth_connection"
+        )
+        .map((item) => (
+          <OAuthConnectionCard key={item.id} item={item} />
         ))}
 
       {/* Live Bitter Deep Research Sources */}

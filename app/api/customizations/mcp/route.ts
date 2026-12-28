@@ -22,6 +22,7 @@ import {
   invalidateMcpToolsCache,
 } from "@/lib/mcp-client";
 import { resolveGitHubAvatarUrl } from "@/lib/marketplace";
+import { deriveBrandIconUrl, validateOAuthUrl } from "@/lib/oauth";
 import { BITTER_MCP_TOOLS } from "@/lib/mcp-server/tool-definitions";
 
 export const runtime = "nodejs";
@@ -39,6 +40,7 @@ const upsertSchema = z.object({
   headers: z.record(z.string()).optional(),
   enabled: z.boolean().optional(),
   description: z.string().max(400).optional(),
+  avatarUrl: z.string().max(2048).optional(),
 });
 
 const postSchema = z.discriminatedUnion("action", [
@@ -78,7 +80,8 @@ function buildOverviewResponse(request: Request, cwd?: string) {
       ...redactServerForClient(s),
       avatarUrl:
         s.avatarUrl ||
-        resolveGitHubAvatarUrl([s.id, s.name, s.url, s.command, ...(s.args ?? [])]),
+        resolveGitHubAvatarUrl([s.id, s.name, s.url, s.command, ...(s.args ?? [])]) ||
+        (s.url ? deriveBrandIconUrl(s.url) : undefined),
     })),
     rawJsonExport: exportMcpServersAsJson(servers.map(redactServerForClient)),
     statuses,
@@ -196,6 +199,33 @@ export async function POST(request: Request) {
       }
     }
 
+    const nextHeaders =
+      data.headers !== undefined
+        ? mergeSecrets(data.headers, existing?.headers)
+        : destinationUnchanged
+          ? existing?.headers
+          : undefined;
+    const nextEnv =
+      data.env !== undefined
+        ? mergeSecrets(data.env, existing?.env)
+        : destinationUnchanged
+          ? existing?.env
+          : undefined;
+
+    let resolvedAvatarUrl: string | undefined = existing?.avatarUrl;
+    if (data.avatarUrl !== undefined) {
+      const trimmedAvatar = data.avatarUrl.trim();
+      if (!trimmedAvatar) {
+        resolvedAvatarUrl = undefined;
+      } else {
+        const avatarCheck = validateOAuthUrl(trimmedAvatar, { allowLoopbackHttp: false });
+        resolvedAvatarUrl =
+          avatarCheck.ok && avatarCheck.url && avatarCheck.url.protocol === "https:"
+            ? avatarCheck.url.toString()
+            : existing?.avatarUrl;
+      }
+    }
+
     const nextServer: McpServerConfig = {
       id,
       name: data.name.trim(),
@@ -204,16 +234,24 @@ export async function POST(request: Request) {
         ? {
             command: nextCommand,
             args: nextArgs,
-            env: mergeSecrets(data.env, existing?.env),
+            env: nextEnv,
           }
         : {
             url: nextUrl,
-            headers: mergeSecrets(data.headers, existing?.headers),
+            headers: nextHeaders,
           }),
+      ...(destinationUnchanged && existing?.auth ? { auth: existing.auth } : {}),
       enabled: data.enabled ?? existing?.enabled ?? true,
       source: existing?.source ?? "bitter",
       ...(existing?.importedFrom ? { importedFrom: existing.importedFrom } : {}),
-      ...(data.description ? { description: data.description } : {}),
+      ...(data.description !== undefined
+        ? data.description
+          ? { description: data.description }
+          : {}
+        : existing?.description
+          ? { description: existing.description }
+          : {}),
+      ...(resolvedAvatarUrl ? { avatarUrl: resolvedAvatarUrl } : {}),
     };
 
     if (nextServer.transport === "stdio" && !nextServer.command) {

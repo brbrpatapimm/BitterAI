@@ -17,6 +17,10 @@ export interface McpInspectionResult {
   serverName?: string;
   protocolVersion?: string;
   instructions?: string;
+  brandIconUrl?: string;
+  needsOAuth?: boolean;
+  wwwAuthenticate?: string;
+  oauthConnectionId?: string;
   latencyMs: number;
   error?: string;
 }
@@ -25,6 +29,26 @@ export interface McpInitMetadata {
   serverName?: string;
   protocolVersion?: string;
   instructions?: string;
+  brandIconUrl?: string;
+}
+
+export class McpAuthRequiredError extends Error {
+  readonly serverId: string;
+  readonly wwwAuthenticate?: string;
+  readonly oauthConnectionId?: string;
+
+  constructor(
+    serverId: string,
+    wwwAuthenticate?: string | null,
+    oauthConnectionId?: string,
+    message = "Sign in required (OAuth 2.0)"
+  ) {
+    super(message);
+    this.name = "McpAuthRequiredError";
+    this.serverId = serverId;
+    this.wwwAuthenticate = wwwAuthenticate ?? undefined;
+    this.oauthConnectionId = oauthConnectionId;
+  }
 }
 
 export interface JsonRpcResponse {
@@ -118,7 +142,15 @@ export function getMcpCacheTtlMs(server: McpServerConfig, ok: boolean | undefine
 
 export function extractInitMetadata(rawInit: unknown): McpInitMetadata {
   if (!rawInit || typeof rawInit !== "object") return {};
-  const rec = rawInit as { protocolVersion?: unknown; instructions?: unknown; serverInfo?: { name?: unknown } };
+  const rec = rawInit as {
+    protocolVersion?: unknown;
+    instructions?: unknown;
+    serverInfo?: {
+      name?: unknown;
+      icon?: unknown;
+      icons?: Array<{ src?: unknown; url?: unknown }>;
+    };
+  };
   const serverName = typeof rec.serverInfo?.name === "string" && rec.serverInfo.name.trim() ? rec.serverInfo.name.trim() : undefined;
   const protocolVersion = typeof rec.protocolVersion === "string" && rec.protocolVersion.trim() ? rec.protocolVersion.trim() : undefined;
   const rawInstructions = typeof rec.instructions === "string" ? rec.instructions.trim() : "";
@@ -127,7 +159,16 @@ export function extractInitMetadata(rawInit: unknown): McpInitMetadata {
       ? `${rawInstructions.slice(0, MAX_SERVER_INSTRUCTIONS_CHARS)}\n...`
       : rawInstructions
     : undefined;
-  return { serverName, protocolVersion, instructions };
+  const iconFromArray = Array.isArray(rec.serverInfo?.icons)
+    ? rec.serverInfo.icons.find((i) => typeof i?.src === "string" || typeof i?.url === "string")
+    : undefined;
+  const rawIcon =
+    (typeof iconFromArray?.src === "string" && iconFromArray.src.trim()) ||
+    (typeof iconFromArray?.url === "string" && iconFromArray.url.trim()) ||
+    (typeof rec.serverInfo?.icon === "string" && rec.serverInfo.icon.trim()) ||
+    "";
+  const brandIconUrl = /^https:\/\//i.test(rawIcon) ? rawIcon : undefined;
+  return { serverName, protocolVersion, instructions, brandIconUrl };
 }
 
 export function buildMcpFunctionName(serverId: string, toolName: string): string {

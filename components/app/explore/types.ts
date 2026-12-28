@@ -42,6 +42,10 @@ export interface McpStatusClient {
   tools: McpToolClient[];
   latencyMs: number;
   error?: string;
+  needsOAuth?: boolean;
+  wwwAuthenticate?: string;
+  oauthConnectionId?: string;
+  brandIconUrl?: string;
 }
 
 export interface DiscoveredMcpClient {

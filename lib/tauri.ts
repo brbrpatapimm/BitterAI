@@ -172,3 +172,77 @@ export async function openExternalUrl(rawUrl: string): Promise<boolean> {
   }
   return false;
 }
+
+export interface OpenInAppBrowserOptions {
+  url: string;
+  title?: string;
+  windowKey?: string;
+  width?: number;
+  height?: number;
+}
+
+function validateInAppBrowserUrl(raw: string): string | null {
+  const trimmed = (raw || "").trim();
+  if (!trimmed || trimmed.length > 2048 || /[\u0000-\u001f\u007f\s]/.test(trimmed)) return null;
+  let parsed: URL;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    return null;
+  }
+  if (parsed.username || parsed.password) return null;
+  const host = parsed.hostname.toLowerCase();
+  const isLoopback = host === "127.0.0.1" || host === "localhost" || host === "[::1]" || host === "::1";
+  if (parsed.protocol === "https:") return parsed.toString();
+  if (parsed.protocol === "http:" && isLoopback) return parsed.toString();
+  return null;
+}
+
+export async function openInAppBrowser(
+  options: OpenInAppBrowserOptions
+): Promise<{ ok: boolean; via: "tauri" | "popup" | "none" }> {
+  const safeUrl = validateInAppBrowserUrl(options.url);
+  if (!safeUrl) return { ok: false, via: "none" };
+  const rawKey = options.windowKey || "oauth";
+  const safePopupKey = rawKey
+    .replace(/[^a-zA-Z0-9_-]/g, "_")
+    .slice(0, 40) || "oauth";
+
+  if (isTauriDesktop()) {
+    try {
+      await invokeTauri<string>("open_in_app_browser", {
+        url: safeUrl,
+        title: options.title ?? null,
+        windowKey: rawKey,
+        width: options.width ?? 520,
+        height: options.height ?? 680,
+      });
+      return { ok: true, via: "tauri" };
+    } catch {
+      // Fall through to popup fallback
+    }
+  }
+
+  if (typeof window !== "undefined") {
+    const w = Math.round(options.width ?? 520);
+    const h = Math.round(options.height ?? 680);
+    const left = Math.max(0, Math.round(window.screenX + (window.outerWidth - w) / 2));
+    const top = Math.max(0, Math.round(window.screenY + (window.outerHeight - h) / 2));
+    const win = window.open(
+      safeUrl,
+      `bitter_oauth_${safePopupKey}`,
+      `width=${w},height=${h},left=${left},top=${top},resizable=yes,scrollbars=yes`
+    );
+    return { ok: Boolean(win), via: win ? "popup" : "none" };
+  }
+  return { ok: false, via: "none" };
+}
+
+export async function closeInAppBrowser(windowKey = "oauth"): Promise<void> {
+  if (!isTauriDesktop()) return;
+  try {
+    await invokeTauri("close_in_app_browser", { windowKey: windowKey || "oauth" });
+  } catch {
+    // Non-fatal
+  }
+}

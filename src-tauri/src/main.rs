@@ -10,6 +10,7 @@ use tauri::menu::{Menu, MenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, TrayIconEvent};
 use tauri::{Manager, RunEvent, WindowEvent};
 
+mod browser;
 mod process;
 mod resident;
 mod window;
@@ -210,6 +211,7 @@ fn terminate_owned_children_and_cleanup(app: &tauri::AppHandle) {
             terminate_child_tree(&mut child);
         }
     }
+    browser::close_all_in_app_browsers(app);
     if let Ok(mut tray_guard) = app.state::<TrayHandle>().0.lock() {
         let _ = tray_guard.take();
     }
@@ -243,6 +245,7 @@ fn main() {
                     match lifecycle.handle_window_close_request() {
                         CloseAction::HideToTray => {
                             api.prevent_close();
+                            browser::close_all_in_app_browsers(window.app_handle());
                             let _ = window.hide();
                         }
                         CloseAction::KeepVisibleTrayUnavailable => {
@@ -255,10 +258,11 @@ fn main() {
             }
         })
         .on_page_load(|webview, payload| {
-            if webview.label() != "main" {
-                return;
-            }
             if payload.event() == tauri::webview::PageLoadEvent::Finished {
+                if webview.label() != "main" {
+                    browser::handle_browser_page_load(webview, payload.url());
+                    return;
+                }
                 let path = payload.url().path().to_string();
                 let handle = webview.app_handle().clone();
                 if path.starts_with("/login") {
@@ -275,6 +279,8 @@ fn main() {
         })
         .invoke_handler(tauri::generate_handler![
             open_desktop_auth,
+            browser::open_in_app_browser,
+            browser::close_in_app_browser,
             window::focus_main_window,
             window::window_minimize,
             window::window_toggle_maximize,

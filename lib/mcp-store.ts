@@ -7,6 +7,12 @@ import { readJsonFileSync } from "@/lib/local-fs/json-file";
 
 export type McpTransport = "stdio" | "http";
 
+export interface McpServerAuthConfig {
+  mode: "none" | "header" | "oauth";
+  connectionId?: string;
+  scopes?: string[];
+}
+
 export interface McpServerConfig {
   id: string;
   name: string;
@@ -16,6 +22,7 @@ export interface McpServerConfig {
   env?: Record<string, string>;
   url?: string;
   headers?: Record<string, string>;
+  auth?: McpServerAuthConfig;
   enabled: boolean;
   source: "bitter" | "imported";
   importedFrom?: string;

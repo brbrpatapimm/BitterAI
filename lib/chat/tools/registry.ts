@@ -27,7 +27,7 @@ import {
 import { handleSpawnSubagents, handleMessageSubagent, handleSolveWithTournament } from "./subagent-tools";
 import { handleManageHabits, handleSaveMemory, handleManageMemory, handleLearnSkill, handleSessionSearch } from "./memory-tools";
 import { handleReadSkill } from "./skill-tools";
-import { handleLoadMcpTools, handleMcpTool, handleUnknownTool } from "./mcp-tools";
+import { handleLoadMcpTools, handleMcpTool, handleProposeConnection, handleUnknownTool } from "./mcp-tools";
 import type { ToolHandler } from "./context";
 
 const handlers = new Map<string, ToolHandler>([
@@ -88,6 +88,7 @@ const handlers = new Map<string, ToolHandler>([
   ["lsp_diagnostics", handleLspDiagnostics],
   ["read_skill", handleReadSkill],
   ["load_mcp_tools", handleLoadMcpTools],
+  ["propose_connection", handleProposeConnection],
 ]);
 
 export function resolveToolHandler(name: string, hasMcpBinding: boolean): ToolHandler {

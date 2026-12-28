@@ -314,7 +314,7 @@ function applySingleOp(params: {
   if (op.replacesTopicKey || op.kind === "correction") {
     for (const existing of entries) {
       if (existing.status === "active" && existing.topicKey === supersedeKey) {
-        if (origin === "auto" && existing.pinned && !op.replacesTopicKey) continue;
+        if (origin === "auto" && existing.pinned && op.kind !== "correction") continue;
         existing.status = "superseded";
         existing.updatedAt = now;
         replacesId = existing.id;
