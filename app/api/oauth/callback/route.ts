@@ -70,9 +70,15 @@ function renderCallbackHtml(params: {
         if (window.opener && typeof window.opener.postMessage === "function") {
           window.opener.postMessage(${payload}, window.location.origin);
         }
-      } catch {}
+      } catch (_err) {
+        /* Ignore cross-origin opener messaging errors */
+      }
       setTimeout(function () {
-        try { window.close(); } catch {}
+        try {
+          window.close();
+        } catch (_err) {
+          /* Browser may restrict script-initiated window close */
+        }
       }, ${params.ok ? 900 : 2500});
     })();
   </script>
