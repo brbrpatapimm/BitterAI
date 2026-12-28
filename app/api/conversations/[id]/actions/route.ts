@@ -6,7 +6,11 @@ import {
   rollbackConversationCheckpoints,
   validateRollbackPreviewScope,
 } from "@/lib/checkpoints";
-import { invalidateAcpSessionForConversation } from "@/lib/cli-provider-compat";
+import {
+  invalidateAcpSessionForConversation,
+  invalidateClaudeSessionForConversation,
+  invalidateCodexSessionForConversation,
+} from "@/lib/cli-provider-compat";
 import { clearSessionCompactionBoundary } from "@/lib/chat/session-recovery";
 import { fetchLiveModels, getClientForModel } from "@/lib/llm";
 import { isLocalDesktopRuntime } from "@/lib/local-fs";
@@ -122,6 +126,8 @@ export async function POST(
       });
     }
     await invalidateAcpSessionForConversation(id);
+    invalidateCodexSessionForConversation(id);
+    invalidateClaudeSessionForConversation(id);
     return NextResponse.json({ ok: true, messages: [] });
   }
 
@@ -252,7 +258,10 @@ export async function POST(
     if (idx < 0) {
       // Optimistic client-only message not persisted yet: still reset ACP session cleanly
       if (isOptimistic) {
-        const acpSessionReset = await invalidateAcpSessionForConversation(id);
+        const agyReset = await invalidateAcpSessionForConversation(id);
+        const codexReset = invalidateCodexSessionForConversation(id);
+        const claudeReset = invalidateClaudeSessionForConversation(id);
+        const acpSessionReset = agyReset || codexReset || claudeReset;
         return NextResponse.json({
           ok: true,
           messages: msgList,
@@ -321,7 +330,10 @@ export async function POST(
 
     truncateLocalSessionMessages(id, keptMsgs.length);
     clearSessionCompactionBoundary(id);
-    const acpSessionReset = await invalidateAcpSessionForConversation(id);
+    const agyReset = await invalidateAcpSessionForConversation(id);
+    const codexReset = invalidateCodexSessionForConversation(id);
+    const claudeReset = invalidateClaudeSessionForConversation(id);
+    const acpSessionReset = agyReset || codexReset || claudeReset;
 
     let fileRollback: Awaited<ReturnType<typeof rollbackConversationCheckpoints>> | undefined;
     let fileRollbackStatus:
@@ -590,6 +602,8 @@ export async function POST(
       });
     }
     await invalidateAcpSessionForConversation(id);
+    invalidateCodexSessionForConversation(id);
+    invalidateClaudeSessionForConversation(id);
 
     return NextResponse.json({
       ok: true,

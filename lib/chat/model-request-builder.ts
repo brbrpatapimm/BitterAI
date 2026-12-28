@@ -105,7 +105,7 @@ export function createModelRequestBuilder({
     ) {
       reqPayload.max_tokens = fitted.effectiveMaxOutputTokens;
     }
-    if (targetModel.startsWith("antigravity::")) {
+    if (/^(?:antigravity|codex-cli|claude-cli)::/i.test(targetModel)) {
       const acpReq = reqPayload as unknown as Record<string, unknown>;
       acpReq._bitter_conversation_id = conversationId;
       acpReq._bitter_turn_id = currentTurnId;

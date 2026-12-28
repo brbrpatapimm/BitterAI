@@ -2,7 +2,9 @@ import "server-only";
 
 import type OpenAI from "openai";
 import { runAgyAcpText, streamAgyAcpChunks } from "./exec-antigravity";
+import { runClaudeCliText, streamClaudeCliChunks } from "./exec-claude";
 import { runCliText, streamCliChunks } from "./exec-cli";
+import { runCodexAppServerText, streamCodexAppServerChunks } from "./exec-codex";
 import { formatMessagesToPrompt } from "./prompt-format";
 import type { AcpSessionContextMeta, CliCompatOptions } from "./types";
 
@@ -12,6 +14,8 @@ export function createCliProviderOpenAIClient(options: CliCompatOptions): OpenAI
     reqOptions?: { signal?: AbortSignal | null }
   ) => {
     const isAntigravity = options.kind === "antigravity";
+    const isCodex = options.kind === "codex-cli";
+    const isClaude = options.kind === "claude-cli";
     const extraParams = params as unknown as {
       reasoning_effort?: string;
       _bitter_conversation_id?: string;
@@ -28,18 +32,20 @@ export function createCliProviderOpenAIClient(options: CliCompatOptions): OpenAI
     const tools = Array.isArray(params.tools) ? params.tools : undefined;
     const model = params.model || "auto";
 
+    const runParams = {
+      model,
+      messages,
+      tools,
+      reasoningEffort,
+      extraEnv: options.extraEnv,
+      signal: reqOptions?.signal,
+      sessionMeta,
+    };
+
     if (params.stream) {
-      if (isAntigravity) {
-        return streamAgyAcpChunks({
-          model,
-          messages,
-          tools,
-          reasoningEffort,
-          extraEnv: options.extraEnv,
-          signal: reqOptions?.signal,
-          sessionMeta,
-        });
-      }
+      if (isAntigravity) return streamAgyAcpChunks(runParams);
+      if (isCodex) return streamCodexAppServerChunks(runParams);
+      if (isClaude) return streamClaudeCliChunks(runParams);
       const prompt = formatMessagesToPrompt(messages, tools, 64_000);
       return streamCliChunks(
         options.kind,
@@ -51,22 +57,18 @@ export function createCliProviderOpenAIClient(options: CliCompatOptions): OpenAI
     }
 
     const content = isAntigravity
-      ? await runAgyAcpText({
-          model,
-          messages,
-          tools,
-          reasoningEffort,
-          extraEnv: options.extraEnv,
-          signal: reqOptions?.signal,
-          sessionMeta,
-        })
-      : await runCliText(
-          options.kind,
-          model,
-          formatMessagesToPrompt(messages, tools, 64_000),
-          options.extraEnv,
-          reqOptions?.signal
-        );
+      ? await runAgyAcpText(runParams)
+      : isCodex
+        ? await runCodexAppServerText(runParams)
+        : isClaude
+          ? await runClaudeCliText(runParams)
+          : await runCliText(
+              options.kind,
+              model,
+              formatMessagesToPrompt(messages, tools, 64_000),
+              options.extraEnv,
+              reqOptions?.signal
+            );
 
     const response: OpenAI.Chat.Completions.ChatCompletion = {
       id: `chatcmpl-${options.kind}-${Date.now()}`,
