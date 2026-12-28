@@ -172,3 +172,56 @@ export async function openExternalUrl(rawUrl: string): Promise<boolean> {
   }
   return false;
 }
+
+export interface OpenInAppBrowserOptions {
+  url: string;
+  title?: string;
+  windowKey?: string;
+  width?: number;
+  height?: number;
+}
+
+export async function openInAppBrowser(
+  options: OpenInAppBrowserOptions
+): Promise<{ ok: boolean; via: "tauri" | "popup" | "none" }> {
+  const trimmed = (options.url || "").trim();
+  if (!/^https?:\/\//i.test(trimmed)) return { ok: false, via: "none" };
+
+  if (isTauriDesktop()) {
+    try {
+      await invokeTauri<string>("open_in_app_browser", {
+        url: trimmed,
+        title: options.title ?? null,
+        windowKey: options.windowKey ?? "oauth",
+        width: options.width ?? 520,
+        height: options.height ?? 680,
+      });
+      return { ok: true, via: "tauri" };
+    } catch {
+      // Fall through to popup fallback
+    }
+  }
+
+  if (typeof window !== "undefined") {
+    const w = Math.round(options.width ?? 520);
+    const h = Math.round(options.height ?? 680);
+    const left = Math.max(0, Math.round(window.screenX + (window.outerWidth - w) / 2));
+    const top = Math.max(0, Math.round(window.screenY + (window.outerHeight - h) / 2));
+    const win = window.open(
+      trimmed,
+      `bitter_oauth_${options.windowKey || "default"}`,
+      `width=${w},height=${h},left=${left},top=${top},resizable=yes,scrollbars=yes`
+    );
+    return { ok: Boolean(win), via: win ? "popup" : "none" };
+  }
+  return { ok: false, via: "none" };
+}
+
+export async function closeInAppBrowser(windowKey = "oauth"): Promise<void> {
+  if (!isTauriDesktop()) return;
+  try {
+    await invokeTauri("close_in_app_browser", { windowKey });
+  } catch {
+    // Non-fatal
+  }
+}
