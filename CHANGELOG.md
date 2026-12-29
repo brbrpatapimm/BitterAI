@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.16.0-beta.38] - 2026-12-29
+
+### Changed
+- Switched `/goal` to continuous end-to-end execution by default (unlimited steps and wall clock unless explicitly capped), added live step/tool persistence with concurrency-safe terminal-state protection, upgraded legacy default caps automatically on resume, and simplified `GoalStatusBanner` by removing the round-limit dropdown (#217).
+
+### Fixed
+- Hardened XML tool-call parsing to strip leaked closing tags, recover unclosed parameters before subsequent closed tags without breaking inline `<parameter=...>` code literals, and prevent empty `edit_file` validation retries from tripping file-churn loop breakers (#216, #217).
+- Preserved progress summaries when `ask_user` pauses a turn, classified conversational Indonesian/English questions accurately instead of failing as `no_changes`, clarified full XML read/write workspace access in Codex bridge instructions, and rejected malformed `update_plan` payloads (#217).
+- Classified `ask_user`, `load_mcp_tools`, `present_plan`, `propose_connection`, and read-only `mcp__*` tools as `T1` with per-turn `taint_active` deduplication, exempted 2-cycle GUI automation loops from `oscillation_ab_loop` false positives, and added sibling `list_*` discovery hints on missing required MCP parameters (#217).
+- Improved `memory.md` budget reservation, exact relative `trackedPaths` tracking, PowerShell verification-command summarization, `McpToolCallItem` persistence/redaction, `ui_references` outcome classification, chained shell verification ordering, and Tier-2 auto-compaction boundary persistence (#216, #217).
+- Pruned orphaned session artifacts safely (preserving active `.session.md`, `.recovery.json`, and fresh directories) plus flat `terminal-spill` logs, and replaced Windows `shell: true` stdio spawning with `cross-spawn`-style `cmd.exe` escaping to eliminate Node DEP0190 and shell injection vectors (#217).
+
 ## [0.16.0-beta.37] - 2026-12-28
 
 ### Added
