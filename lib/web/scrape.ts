@@ -4,6 +4,8 @@ import { extractDocumentFromBuffer } from "@/lib/doc-extract";
 import { fetchPublicWithSafeRedirects, fetchWithTimeout, isBlockedPrivateHost } from "./net";
 import { formatScrapeMetadataHeader, htmlToCleanText } from "./html-extract";
 import { tryExtractSocialPublicContent, tryScrapeFromOpenBrowserTab } from "./scrape-social";
+import { scrapeWithBloodBrowser } from "./blood-scraper";
+import { scrapeWithLocalFastCdp } from "./local-cdp-scraper";
 
 export interface ScrapeWebUrlResult {
   url: string;
@@ -14,7 +16,14 @@ export interface ScrapeWebUrlResult {
   structuredData?: Array<Record<string, unknown>>;
   headings?: string[];
   tables?: string[];
-  renderedVia?: "direct" | "jina-reader" | "live-browser-cdp" | "social-api" | "pdf-extract";
+  renderedVia?:
+    | "direct"
+    | "blood-browser"
+    | "local-cdp-fast"
+    | "jina-reader"
+    | "live-browser-cdp"
+    | "social-api"
+    | "pdf-extract";
   error?: string;
 }
 
@@ -201,10 +210,24 @@ export async function scrapeWebUrl(
   const directRes = await tryDirectHttpScrape(parsed, rawUrl, mode);
   if (directRes) return directRes;
 
-  // 2. Fallback: Check if URL is already open in Brave/Chrome CDP
+  // 2a. Fallback: Check if URL is already open in a live synced/isolated browser tab
   const liveTabRes = await tryScrapeFromOpenBrowserTab(parsed.toString());
   if (liveTabRes) {
     return { ...liveTabRes, renderedVia: "live-browser-cdp" };
+  }
+
+  // 2b. Fallback: Blood Browser standalone headless engine (if installed on device)
+  const bloodRes = await scrapeWithBloodBrowser(parsed.toString(), mode, 10_000);
+  if (bloodRes) {
+    return bloodRes;
+  }
+
+  // 2c. Fallback: Local warm Chromium CDP with images/fonts/trackers blocked
+  if (process.env.VITEST !== "true") {
+    const localCdpRes = await scrapeWithLocalFastCdp(parsed.toString(), mode, 11_000);
+    if (localCdpRes) {
+      return localCdpRes;
+    }
   }
 
   // 3. Fallback: Jina Reader (renders JS SPAs into clean Markdown)

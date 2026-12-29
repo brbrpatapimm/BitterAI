@@ -7,9 +7,12 @@ import {
   File,
   FileDiff,
   FileText,
+  Globe,
   LayoutGrid,
   Terminal,
 } from "lucide-react";
+import { BrowserBrandLogo } from "@/components/app/virtual-browser/browser-logos";
+import { useVirtualBrowserBadge } from "@/components/app/virtual-browser/types";
 import type { DocsSnapshot } from "@/lib/session-docs-types";
 import type { DocsSubTab } from "@/components/app/right-panel/types";
 
@@ -33,6 +36,7 @@ export function OverviewNavSection({
   onOpenDiff,
   onOpenFiles,
   onOpenTerminal,
+  onOpenBrowser,
   onOpenDocs,
   onOpenPreview,
 }: {
@@ -45,9 +49,11 @@ export function OverviewNavSection({
   onOpenDiff?: () => void;
   onOpenFiles?: () => void;
   onOpenTerminal?: () => void;
+  onOpenBrowser?: () => void;
   onOpenDocs?: (options?: { subTab?: DocsSubTab; docId?: string | null }) => void;
   onOpenPreview?: () => void;
 }) {
+  const browserBadge = useVirtualBrowserBadge(false);
   return (
     <nav className="space-y-0.5 pb-2.5" aria-label="Workspace navigation">
       <button
@@ -97,6 +103,29 @@ export function OverviewNavSection({
         </span>
         {runningTerminal && (
           <span className="size-1.5 rounded-full bg-emerald-400/85" />
+        )}
+      </button>
+
+      <button
+        type="button"
+        onClick={() => onOpenBrowser?.()}
+        aria-label="Browser"
+        className={NAV_ROW_CLASS}
+      >
+        <span className="flex min-w-0 items-center gap-2.5">
+          {browserBadge.connected && browserBadge.browserId ? (
+            <BrowserBrandLogo browserId={browserBadge.browserId} size={14} className="shrink-0" />
+          ) : (
+            <Globe className="size-3.5 shrink-0 text-muted-foreground/75 transition-colors group-hover:text-foreground/85" />
+          )}
+          <span className="truncate">
+            {browserBadge.connected && browserBadge.browserName ? browserBadge.browserName : "Browser"}
+          </span>
+        </span>
+        {browserBadge.connected && browserBadge.tabCount > 0 && (
+          <span className="font-mono text-[10.5px] tabular-nums text-muted-foreground/65">
+            {browserBadge.tabCount}
+          </span>
         )}
       </button>
 

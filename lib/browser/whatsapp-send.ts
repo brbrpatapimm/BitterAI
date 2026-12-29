@@ -1,8 +1,13 @@
 import "server-only";
 
+import {
+  getActiveBrowserCdpPort,
+  isManualControlPaused,
+  reportAiBrowserActivity,
+} from "./live-mirror-state";
 import { listCdpPageTabs, sleep } from "./pool";
 import { CdpSession } from "./session";
-import { DEFAULT_CDP_PORT, type CdpActionResult, type WaCandidate } from "./types";
+import { type CdpActionResult, type WaCandidate } from "./types";
 import { isMatchingChatHeader, rankFuzzyContactMatches } from "./whatsapp-matching";
 import {
   findWaSearchBox,
@@ -144,8 +149,16 @@ async function resolveWaTargetComposer(
 export async function cdpWhatsAppSend(
   contact: string,
   messageOrMessages: string | string[],
-  port = DEFAULT_CDP_PORT
+  port = getActiveBrowserCdpPort()
 ): Promise<CdpActionResult> {
+  if (isManualControlPaused()) {
+    return {
+      ok: false,
+      method: "cdp_whatsapp_send",
+      error: "Virtual Browser is under manual user control. Click Resume AI before continuing browser automation.",
+    };
+  }
+  reportAiBrowserActivity({ status: "Typing", targetLabel: contact });
   const cleanContact = contact.trim();
   const messagesList = (Array.isArray(messageOrMessages) ? messageOrMessages : [messageOrMessages])
     .map((m) => String(m ?? "").trim())

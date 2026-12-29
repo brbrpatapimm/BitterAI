@@ -1,10 +1,14 @@
 import "server-only";
 
 import { findAndScrollTargetInSession } from "./dom-actions";
+import {
+  getActiveBrowserCdpPort,
+  isManualControlPaused,
+  reportAiBrowserActivity,
+} from "./live-mirror-state";
 import { listCdpPageTabs, normalizeHttpUrl, pickBestTab, sleep } from "./pool";
 import { CdpSession } from "./session";
 import {
-  DEFAULT_CDP_PORT,
   type CdpActionResult,
   type CdpBatchStep,
   type CdpTabInfo,
@@ -41,6 +45,7 @@ async function executeClickBatchStep(
       error: `Batch stopped at step #${index + 1} (click): element "${step.selector || step.elementName || ""}" not found.`,
     };
   }
+  reportAiBrowserActivity({ status: "Clicking", x: found.x, y: found.y, targetLabel: found.matchedText });
   await sleep(30);
   await session.dispatchMouseClick(found.x, found.y, "left");
   await sleep(waitAfter);
@@ -71,6 +76,7 @@ async function executeTypeBatchStep(
         error: `Batch stopped at step #${index + 1} (type): input "${step.selector || step.elementName || ""}" not found.`,
       };
     }
+    reportAiBrowserActivity({ status: "Typing", x: found.x, y: found.y, targetLabel: found.matchedText });
     await sleep(25);
     await session.dispatchMouseClick(found.x, found.y, "left");
     await sleep(60);
@@ -104,9 +110,23 @@ async function executeSingleBatchStep(ctx: BatchStepContext): Promise<{
     return { counted: true };
   }
   if (step.action === "navigate" && step.url) {
-    await session.send("Page.navigate", { url: normalizeHttpUrl(step.url) });
+    const safeUrl = normalizeHttpUrl(step.url);
+    if (!safeUrl) {
+      return {
+        counted: false,
+        abort: {
+          ok: false,
+          method: "cdp_batch",
+          completedSteps: completed,
+          totalSteps: total,
+          data: logs,
+          error: `Batch stopped at step #${index + 1} (navigate): unsupported or invalid URL scheme.`,
+        },
+      };
+    }
+    await session.send("Page.navigate", { url: safeUrl });
     await sleep(Math.max(400, waitAfter));
-    logs.push(`#${index + 1} navigate ${step.url}`);
+    logs.push(`#${index + 1} navigate ${safeUrl}`);
     return { counted: true };
   }
   if (step.action === "click") {
@@ -156,8 +176,15 @@ async function executeSingleBatchStep(ctx: BatchStepContext): Promise<{
 export async function cdpBatchActions(
   steps: CdpBatchStep[],
   tabMatch?: string,
-  port = DEFAULT_CDP_PORT
+  port = getActiveBrowserCdpPort()
 ): Promise<CdpActionResult> {
+  if (isManualControlPaused()) {
+    return {
+      ok: false,
+      method: "cdp_batch",
+      error: "Virtual Browser is under manual user control. Click Resume AI before continuing browser automation.",
+    };
+  }
   if (!Array.isArray(steps) || steps.length === 0) {
     return { ok: false, method: "cdp_batch", error: "steps array is required for batch action." };
   }
@@ -165,7 +192,7 @@ export async function cdpBatchActions(
   const tabs = await listCdpPageTabs(port);
   const tab = pickBestTab(tabs, tabMatch);
   if (!tab?.webSocketDebuggerUrl) {
-    return { ok: false, method: "cdp_batch", error: "No active browser tab found on CDP port 9222." };
+    return { ok: false, method: "cdp_batch", error: `No active browser tab found on CDP port ${port}.` };
   }
 
   const session = await CdpSession.acquire(tab.webSocketDebuggerUrl);
@@ -174,6 +201,16 @@ export async function cdpBatchActions(
 
   try {
     for (let i = 0; i < capped.length; i++) {
+      if (isManualControlPaused()) {
+        return {
+          ok: false,
+          method: "cdp_batch",
+          completedSteps: completed,
+          totalSteps: capped.length,
+          data: logs,
+          error: "Paused mid-batch because the user took manual control of the Virtual Browser.",
+        };
+      }
       const outcome = await executeSingleBatchStep({
         session,
         step: capped[i],

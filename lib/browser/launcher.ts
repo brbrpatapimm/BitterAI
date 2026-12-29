@@ -4,12 +4,18 @@ import { execFile } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { promisify } from "node:util";
+import { getActiveBrowserCdpPort } from "./live-mirror-state";
 import { getCdpStatus, invalidateCdpTabsCache, listCdpPageTabs, sleep } from "./pool";
 import { CdpSession } from "./session";
 import { DEFAULT_CDP_PORT } from "./types";
 import { WA_READ_ACTIVE_HEADER_SCRIPT } from "./whatsapp-scripts";
 
 const execFileAsync = promisify(execFile);
+
+function validateCdpPort(port: number): number {
+  const n = Math.trunc(port);
+  return Number.isFinite(n) && n >= 1024 && n <= 65535 ? n : DEFAULT_CDP_PORT;
+}
 
 function findBrowserExecutable(browser: "brave" | "chrome" | "edge"): string | null {
   const localAppData = process.env.LOCALAPPDATA || "";
@@ -52,7 +58,8 @@ export async function enableBrowserBackgroundControl(
   detail?: string;
   error?: string;
 }> {
-  const existing = await getCdpStatus(port);
+  const safePort = validateCdpPort(port);
+  const existing = await getCdpStatus(safePort);
   if (existing.connected) {
     return {
       ok: true,
@@ -61,7 +68,7 @@ export async function enableBrowserBackgroundControl(
       browser: existing.browser,
       tabCount: existing.tabCount,
       tabs: existing.tabs,
-      detail: `Browser Background Control is already active on port ${port} (${existing.tabCount} tabs).`,
+      detail: `Browser Background Control is already active on port ${safePort} (${existing.tabCount} tabs).`,
     };
   }
 
@@ -91,19 +98,19 @@ export async function enableBrowserBackgroundControl(
 
   const psScript = `
 $ErrorActionPreference = 'SilentlyContinue'
-$procs = @(Get-Process -Name '${procName}' -ErrorAction SilentlyContinue)
+$procs = @(Get-Process -Name '${procName}' -ErrorAction SilentlyContinue | Where-Object { -not $_.Path -or $_.Path -ieq '${safeExe}' })
 if ($procs.Count -gt 0) {
   foreach ($p in $procs) {
     if ($p.MainWindowHandle -ne 0) { [void]$p.CloseMainWindow() }
   }
   for ($i = 0; $i -lt 25; $i++) {
     Start-Sleep -Milliseconds 150
-    if (-not (Get-Process -Name '${procName}' -ErrorAction SilentlyContinue)) { break }
+    if (-not (Get-Process -Name '${procName}' -ErrorAction SilentlyContinue | Where-Object { -not $_.Path -or $_.Path -ieq '${safeExe}' })) { break }
   }
-  Get-Process -Name '${procName}' -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+  Get-Process -Name '${procName}' -ErrorAction SilentlyContinue | Where-Object { -not $_.Path -or $_.Path -ieq '${safeExe}' } | Stop-Process -Force -ErrorAction SilentlyContinue
   Start-Sleep -Milliseconds 250
 }
-Start-Process -FilePath '${safeExe}' -ArgumentList '--remote-debugging-port=${port}', '--remote-allow-origins=*', '--restore-last-session'
+Start-Process -FilePath '${safeExe}' -ArgumentList '--remote-debugging-port=${safePort}', '--restore-last-session'
 `;
 
   try {
@@ -123,10 +130,10 @@ Start-Process -FilePath '${safeExe}' -ArgumentList '--remote-debugging-port=${po
     };
   }
 
-  invalidateCdpTabsCache(port);
+  invalidateCdpTabsCache(safePort);
   for (let i = 0; i < 14; i++) {
     await sleep(500);
-    const st = await getCdpStatus(port, true);
+    const st = await getCdpStatus(safePort, true);
     if (st.connected) {
       return {
         ok: true,
@@ -134,7 +141,7 @@ Start-Process -FilePath '${safeExe}' -ArgumentList '--remote-debugging-port=${po
         browser: st.browser,
         tabCount: st.tabCount,
         tabs: st.tabs,
-        detail: `${browser} relaunched with Background Control active on port ${port} (${st.tabCount} tabs restored).`,
+        detail: `${browser} relaunched with Background Control active on port ${safePort} (${st.tabCount} tabs restored).`,
       };
     }
   }
@@ -144,12 +151,12 @@ Start-Process -FilePath '${safeExe}' -ArgumentList '--remote-debugging-port=${po
     connected: false,
     tabCount: 0,
     tabs: [],
-    error: `${browser} was relaunched, but CDP port ${port} did not respond (some newer Chromium builds restrict debugging on the default profile; Bitter AI will automatically use its verified atomic native fallback instead).`,
+    error: `${browser} was relaunched, but CDP port ${safePort} did not respond (some newer Chromium builds restrict debugging on the default profile; Bitter AI will automatically use its verified atomic native fallback instead).`,
   };
 }
 
 export async function getCompactLiveBrowserContext(
-  port = DEFAULT_CDP_PORT
+  port = getActiveBrowserCdpPort()
 ): Promise<string> {
   const timeoutFallback = new Promise<string>((resolve) => {
     setTimeout(() => resolve(""), 400);

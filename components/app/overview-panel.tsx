@@ -56,6 +56,7 @@ export function OverviewPanel({
   onOpenFiles,
   onOpenDiff,
   onOpenTerminal,
+  onOpenBrowser,
   onOpenPreview,
   onOpenDocs,
   onStopStreaming,
@@ -170,6 +171,7 @@ export function OverviewPanel({
           onOpenDiff={onOpenDiff}
           onOpenFiles={onOpenFiles}
           onOpenTerminal={onOpenTerminal}
+          onOpenBrowser={onOpenBrowser}
           onOpenDocs={onOpenDocs}
           onOpenPreview={onOpenPreview}
         />

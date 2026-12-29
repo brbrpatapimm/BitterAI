@@ -1,9 +1,14 @@
 import "server-only";
 
 import { findAndScrollTargetInSession } from "./dom-actions";
+import {
+  getActiveBrowserCdpPort,
+  isManualControlPaused,
+  reportAiBrowserActivity,
+} from "./live-mirror-state";
 import { listCdpPageTabs, pickBestTab, sleep } from "./pool";
 import { CdpSession } from "./session";
-import { DEFAULT_CDP_PORT, type CdpActionResult } from "./types";
+import { type CdpActionResult } from "./types";
 
 async function focusTypeTarget(
   session: CdpSession,
@@ -30,6 +35,7 @@ async function focusTypeTarget(
       },
     };
   }
+  reportAiBrowserActivity({ status: "Typing", x: found.x, y: found.y, targetLabel: found.matchedText });
   await sleep(35);
   await session.dispatchMouseClick(found.x, found.y, "left");
   await sleep(70);
@@ -45,16 +51,24 @@ export async function cdpTypeText(
     pressEnter?: boolean;
     tabMatch?: string;
   } = {},
-  port = DEFAULT_CDP_PORT
+  port = getActiveBrowserCdpPort()
 ): Promise<CdpActionResult> {
+  if (isManualControlPaused()) {
+    return {
+      ok: false,
+      method: "cdp_background_type",
+      error: "Virtual Browser is under manual user control. Click Resume AI before continuing browser automation.",
+    };
+  }
   const tabs = await listCdpPageTabs(port);
   const tab = pickBestTab(tabs, opts.tabMatch);
   if (!tab?.webSocketDebuggerUrl) {
-    return { ok: false, method: "cdp_background_type", error: "No active browser tab found on CDP port 9222." };
+    return { ok: false, method: "cdp_background_type", error: `No active browser tab found on CDP port ${port}.` };
   }
 
   const session = await CdpSession.acquire(tab.webSocketDebuggerUrl);
   try {
+    reportAiBrowserActivity({ status: "Typing", targetLabel: opts.elementName || opts.selector });
     const focusRes = await focusTypeTarget(session, tab.title, opts);
     if (!focusRes.ok) return focusRes.result;
 
@@ -98,16 +112,24 @@ export async function cdpTypeText(
 export async function cdpPressKey(
   keys: string,
   tabMatch?: string,
-  port = DEFAULT_CDP_PORT
+  port = getActiveBrowserCdpPort()
 ): Promise<CdpActionResult> {
+  if (isManualControlPaused()) {
+    return {
+      ok: false,
+      method: "cdp_background_key",
+      error: "Virtual Browser is under manual user control. Click Resume AI before continuing browser automation.",
+    };
+  }
   const tabs = await listCdpPageTabs(port);
   const tab = pickBestTab(tabs, tabMatch);
   if (!tab?.webSocketDebuggerUrl) {
-    return { ok: false, method: "cdp_background_key", error: "No active browser tab found on CDP port 9222." };
+    return { ok: false, method: "cdp_background_key", error: `No active browser tab found on CDP port ${port}.` };
   }
 
   const session = await CdpSession.acquire(tab.webSocketDebuggerUrl);
   try {
+    reportAiBrowserActivity({ status: "Typing", targetLabel: keys });
     await session.dispatchKeyCombo(keys);
     await sleep(60);
     const after = await session.evalJson<{ href: string; title: string }>(
@@ -136,16 +158,24 @@ export async function cdpScroll(
   direction: "up" | "down" = "down",
   amount = 5,
   tabMatch?: string,
-  port = DEFAULT_CDP_PORT
+  port = getActiveBrowserCdpPort()
 ): Promise<CdpActionResult> {
+  if (isManualControlPaused()) {
+    return {
+      ok: false,
+      method: "cdp_background_scroll",
+      error: "Virtual Browser is under manual user control. Click Resume AI before continuing browser automation.",
+    };
+  }
   const tabs = await listCdpPageTabs(port);
   const tab = pickBestTab(tabs, tabMatch);
   if (!tab?.webSocketDebuggerUrl) {
-    return { ok: false, method: "cdp_background_scroll", error: "No active browser tab found on CDP port 9222." };
+    return { ok: false, method: "cdp_background_scroll", error: `No active browser tab found on CDP port ${port}.` };
   }
 
   const session = await CdpSession.acquire(tab.webSocketDebuggerUrl);
   try {
+    reportAiBrowserActivity({ status: "Scrolling", x: 400, y: 350 });
     const px = Math.min(12, Math.max(1, amount)) * 140 * (direction === "up" ? -1 : 1);
     await session.send("Input.dispatchMouseEvent", {
       type: "mouseWheel",

@@ -1,9 +1,10 @@
 import "server-only";
 
+import { getActiveBrowserCdpPort, reportAiBrowserActivity } from "./live-mirror-state";
 import { buildPageExtractScript } from "./page-extract-script";
 import { listCdpPageTabs, pickBestTab } from "./pool";
 import { CdpSession } from "./session";
-import { DEFAULT_CDP_PORT, type CdpActionResult } from "./types";
+import { type CdpActionResult } from "./types";
 
 export async function cdpExtractPageContent(
   options?: {
@@ -11,7 +12,7 @@ export async function cdpExtractPageContent(
     selector?: string;
     mode?: "auto" | "article" | "tables" | "items" | "forms" | "links";
   },
-  port = DEFAULT_CDP_PORT
+  port = getActiveBrowserCdpPort()
 ): Promise<CdpActionResult> {
   const tabs = await listCdpPageTabs(port, true);
   const tab = pickBestTab(tabs, options?.tabMatch);
@@ -19,9 +20,11 @@ export async function cdpExtractPageContent(
     return {
       ok: false,
       method: "cdp_extract_page",
-      error: "No matching open browser tab found on CDP port 9222.",
+      error: `No matching open browser tab found on CDP port ${port}.`,
     };
   }
+
+  reportAiBrowserActivity({ status: "Analyzing", targetLabel: tab.title });
 
   const mode = options?.mode || "auto";
   const customSelector = (options?.selector || "").trim();

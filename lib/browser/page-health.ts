@@ -1,8 +1,9 @@
 import "server-only";
 
+import { getActiveBrowserCdpPort } from "./live-mirror-state";
 import { listCdpPageTabs, pickBestTab } from "./pool";
 import { CdpSession } from "./session";
-import { DEFAULT_CDP_PORT, type CdpActionResult } from "./types";
+import { type CdpActionResult } from "./types";
 
 const PAGE_HEALTH_SCRIPT = `(() => {
   const docEl = document.documentElement;
@@ -42,7 +43,7 @@ const PAGE_HEALTH_SCRIPT = `(() => {
 
 export async function cdpCheckPageHealth(
   tabMatch?: string,
-  port = DEFAULT_CDP_PORT
+  port = getActiveBrowserCdpPort()
 ): Promise<CdpActionResult> {
   const tabs = await listCdpPageTabs(port, true);
   const tab =
@@ -54,7 +55,7 @@ export async function cdpCheckPageHealth(
     return {
       ok: false,
       method: "cdp_check_page_health",
-      error: "No open browser tab found on CDP port 9222.",
+      error: `No open browser tab found on CDP port ${port}.`,
     };
   }
 

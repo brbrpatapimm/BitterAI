@@ -1,9 +1,13 @@
 import "server-only";
 
+import {
+  getActiveBrowserCdpPort,
+  isManualControlPaused,
+  reportAiBrowserActivity,
+} from "./live-mirror-state";
 import { listCdpPageTabs, pickBestTab, sleep } from "./pool";
 import { CdpSession } from "./session";
 import {
-  DEFAULT_CDP_PORT,
   type CdpActionResult,
   type GoogleFormQuestionInput,
 } from "./types";
@@ -114,8 +118,15 @@ export async function cdpGoogleFormsBuild(
     questions?: GoogleFormQuestionInput[];
   },
   tabMatch = "docs.google.com/forms",
-  port = DEFAULT_CDP_PORT
+  port = getActiveBrowserCdpPort()
 ): Promise<CdpActionResult> {
+  if (isManualControlPaused()) {
+    return {
+      ok: false,
+      method: "cdp_google_forms_build",
+      error: "Virtual Browser is under manual user control. Click Resume AI before continuing browser automation.",
+    };
+  }
   const tabs = await listCdpPageTabs(port, true);
   const tab =
     tabs.find((t) => t.url.toLowerCase().includes("docs.google.com/forms")) ??
@@ -124,9 +135,10 @@ export async function cdpGoogleFormsBuild(
     return {
       ok: false,
       method: "cdp_google_forms_build",
-      error: "No open Google Forms tab found on CDP port 9222.",
+      error: `No open Google Forms tab found on CDP port ${port}.`,
     };
   }
+  reportAiBrowserActivity({ status: "Controlling", targetLabel: spec.title || "Google Forms" });
 
   const session = await CdpSession.acquire(tab.webSocketDebuggerUrl);
   const log: string[] = [];

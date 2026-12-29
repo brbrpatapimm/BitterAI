@@ -66,6 +66,8 @@ function parseKeyCombo(combo: string) {
   return { modifiers, low, key, code, vk, text };
 }
 
+const inFlightCdpConnects = new Map<string, Promise<CdpSession>>();
+
 export class CdpSession implements CdpPoolSession {
   private ws: WebSocket;
   private wsUrl: string;
@@ -135,11 +137,31 @@ export class CdpSession implements CdpPoolSession {
       pool.delete(wsUrl);
     }
 
-    const session = await CdpSession.connect(wsUrl, timeoutMs);
-    const idleTimer = setTimeout(() => session.forceClose(), 90_000);
-    idleTimer.unref?.();
-    pool.set(wsUrl, { session, idleTimer });
-    return session;
+    const inflight = inFlightCdpConnects.get(wsUrl);
+    if (inflight) return inflight;
+
+    const connectPromise = CdpSession.connect(wsUrl, timeoutMs)
+      .then((session) => {
+        const prev = pool.get(wsUrl);
+        if (prev && prev.session !== session) {
+          clearTimeout(prev.idleTimer);
+          try {
+            prev.session.forceClose();
+          } catch {
+            // Ignore
+          }
+        }
+        const idleTimer = setTimeout(() => session.forceClose(), 90_000);
+        idleTimer.unref?.();
+        pool.set(wsUrl, { session, idleTimer });
+        return session;
+      })
+      .finally(() => {
+        inFlightCdpConnects.delete(wsUrl);
+      });
+
+    inFlightCdpConnects.set(wsUrl, connectPromise);
+    return connectPromise;
   }
 
   static connect(wsUrl: string, timeoutMs = 4000): Promise<CdpSession> {

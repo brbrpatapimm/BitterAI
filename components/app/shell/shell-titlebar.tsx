@@ -1,4 +1,5 @@
 import { WorkspaceTitlebar } from "@/components/app/shell/titlebar";
+import { useVirtualBrowserBadge } from "@/components/app/virtual-browser/types";
 
 import type { useAppUpdater } from "./use-app-updater";
 import type { useWorkspacesState } from "./use-workspaces-state";
@@ -6,6 +7,7 @@ import type { useShellPanels } from "./use-shell-panels";
 import type { useShellOverview } from "./use-shell-overview";
 
 interface ShellTitlebarProps {
+  isDesktop?: boolean;
   updater: Pick<ReturnType<typeof useAppUpdater>, "availableUpdate" | "applyingUpdate" | "handleRestartToUpdate">;
   workspace: Pick<ReturnType<typeof useWorkspacesState>, "activeWorkspace">;
   presentation: Pick<ReturnType<typeof useShellPanels>, "setShowSidebar" | "showEditor" | "setShowEditor" | "rightTab" | "setRightTab" | "setCmdOpen" | "settingsOpen" | "setSettingsOpen" | "setSettingsTab">;
@@ -13,6 +15,7 @@ interface ShellTitlebarProps {
 }
 
 export function ShellTitlebar({
+  isDesktop = false,
   updater,
   workspace,
   presentation,
@@ -22,6 +25,10 @@ export function ShellTitlebar({
   const { activeWorkspace } = workspace;
   const { setShowSidebar, showEditor, setShowEditor, rightTab, setRightTab, setCmdOpen, settingsOpen, setSettingsOpen, setSettingsTab } = presentation;
   const { pendingProposalsCount } = overview;
+  const browserBadge = useVirtualBrowserBadge(isDesktop);
+
+  const browserOpen = !settingsOpen && showEditor && rightTab === "browser";
+  const editorOpen = !settingsOpen && showEditor && rightTab !== "overview" && rightTab !== "browser";
 
   return (
     <WorkspaceTitlebar
@@ -29,10 +36,24 @@ export function ShellTitlebar({
       updateVersion={availableUpdate?.hasUpdate ? availableUpdate.latestVersion : undefined}
       applyingUpdate={applyingUpdate}
       settingsOpen={settingsOpen}
-      editorOpen={!settingsOpen && showEditor && rightTab !== "overview"}
+      editorOpen={editorOpen}
+      browserOpen={browserOpen}
+      browserBadge={browserBadge}
       hasPendingProposals={pendingProposalsCount > 0}
       onToggleSidebar={() => setShowSidebar((v) => !v)}
       onOpenSearch={() => setCmdOpen(true)}
+      onToggleBrowser={() => {
+        if (settingsOpen) {
+          setSettingsOpen(false);
+          setShowEditor(true);
+          setRightTab("browser");
+        } else if (showEditor && rightTab === "browser") {
+          setShowEditor(false);
+        } else {
+          setShowEditor(true);
+          setRightTab("browser");
+        }
+      }}
       onToggleEditor={() => {
         if (settingsOpen) {
           setSettingsOpen(false);
@@ -41,7 +62,7 @@ export function ShellTitlebar({
         } else if (!showEditor) {
           setShowEditor(true);
           setRightTab("files");
-        } else if (rightTab === "overview") {
+        } else if (rightTab === "overview" || rightTab === "browser") {
           setRightTab("files");
         } else {
           setShowEditor(false);

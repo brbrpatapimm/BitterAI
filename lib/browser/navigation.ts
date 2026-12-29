@@ -1,6 +1,11 @@
 import "server-only";
 
 import {
+  getActiveBrowserCdpPort,
+  isManualControlPaused,
+  reportAiBrowserActivity,
+} from "./live-mirror-state";
+import {
   invalidateCdpTabsCache,
   listCdpPageTabs,
   normalizeHttpUrl,
@@ -8,7 +13,7 @@ import {
   sleep,
 } from "./pool";
 import { CdpSession } from "./session";
-import { DEFAULT_CDP_PORT, type CdpActionResult } from "./types";
+import { type CdpActionResult } from "./types";
 
 async function tryCreateNewTabHttp(url: string, port: number): Promise<CdpActionResult | null> {
   try {
@@ -55,9 +60,24 @@ export async function cdpNavigate(
   rawUrl: string,
   tabMatch?: string,
   openNewTab = false,
-  port = DEFAULT_CDP_PORT
+  port = getActiveBrowserCdpPort()
 ): Promise<CdpActionResult> {
+  if (isManualControlPaused()) {
+    return {
+      ok: false,
+      method: "cdp_navigate",
+      error: "Virtual Browser is under manual user control. Click Resume AI before continuing browser automation.",
+    };
+  }
   const url = normalizeHttpUrl(rawUrl);
+  if (!url) {
+    return {
+      ok: false,
+      method: "cdp_navigate",
+      error: "Only valid http:// and https:// URLs are allowed for browser navigation.",
+    };
+  }
+  reportAiBrowserActivity({ status: "Controlling", targetLabel: url });
 
   if (openNewTab) {
     const created = await tryCreateNewTabHttp(url, port);
@@ -70,7 +90,7 @@ export async function cdpNavigate(
     return {
       ok: false,
       method: "cdp_navigate",
-      error: "No active browser tab found on CDP port 9222.",
+      error: `No active browser tab found on CDP port ${port}.`,
     };
   }
 
@@ -123,17 +143,25 @@ export async function cdpNavigate(
 export async function cdpControlVideo(
   mediaAction: "play" | "pause" | "play_pause" | "mute" | "next" | "previous",
   tabMatch = "youtube",
-  port = DEFAULT_CDP_PORT
+  port = getActiveBrowserCdpPort()
 ): Promise<CdpActionResult> {
+  if (isManualControlPaused()) {
+    return {
+      ok: false,
+      method: "cdp_video_control",
+      error: "Virtual Browser is under manual user control. Click Resume AI before continuing browser automation.",
+    };
+  }
   const tabs = await listCdpPageTabs(port);
   const tab = pickBestTab(tabs, tabMatch);
   if (!tab?.webSocketDebuggerUrl) {
     return {
       ok: false,
       method: "cdp_video_control",
-      error: "No matching browser tab found on CDP port 9222.",
+      error: `No matching browser tab found on CDP port ${port}.`,
     };
   }
+  reportAiBrowserActivity({ status: "Controlling", targetLabel: mediaAction });
 
   const session = await CdpSession.acquire(tab.webSocketDebuggerUrl);
   try {

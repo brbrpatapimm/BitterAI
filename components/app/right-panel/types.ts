@@ -18,6 +18,7 @@ import type {
 
 export type RightTab =
   | "overview"
+  | "browser"
   | "preview"
   | "files"
   | "diff"

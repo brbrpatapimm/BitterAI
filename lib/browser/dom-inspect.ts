@@ -1,10 +1,13 @@
 import "server-only";
 
 import { CDP_INTERACTIVE_SELECTOR } from "./dom-actions";
+import {
+  getActiveBrowserCdpPort,
+  reportAiBrowserActivity,
+} from "./live-mirror-state";
 import { listCdpPageTabs, pickBestTab } from "./pool";
 import { CdpSession } from "./session";
 import {
-  DEFAULT_CDP_PORT,
   type CdpDomElement,
   type CdpInspectResult,
 } from "./types";
@@ -147,7 +150,7 @@ export async function cdpInspectDom(
   search?: string,
   tabMatch?: string,
   maxElements = 60,
-  port = DEFAULT_CDP_PORT
+  port = getActiveBrowserCdpPort()
 ): Promise<CdpInspectResult> {
   const tabs = await listCdpPageTabs(port);
   const tab = pickBestTab(tabs, tabMatch);
@@ -156,10 +159,11 @@ export async function cdpInspectDom(
       ok: false,
       method: "cdp_inspect_dom",
       elements: [],
-      error: "No active browser tab found on CDP port 9222.",
+      error: `No active browser tab found on CDP port ${port}.`,
     };
   }
 
+  reportAiBrowserActivity({ status: "Analyzing", targetLabel: search || tab.title });
   const session = await CdpSession.acquire(tab.webSocketDebuggerUrl);
   try {
     const cap = Math.min(100, Math.max(15, maxElements));
@@ -180,6 +184,13 @@ export async function cdpInspectDom(
         error: "Failed to read DOM snapshot from browser tab.",
       };
     }
+
+    reportAiBrowserActivity({
+      status: "Analyzing",
+      viewportWidth: snap.vw,
+      viewportHeight: snap.vh,
+      targetLabel: snap.title,
+    });
 
     const compactLines = snap.elements.slice(0, 45).map((el, i) => {
       const valPart = el.value ? ` val="${el.value.slice(0, 40)}"` : "";

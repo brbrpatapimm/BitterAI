@@ -23,8 +23,9 @@ export async function tryScrapeFromOpenBrowserTab(targetUrl: string): Promise<Li
   try {
     const parsedTarget = new URL(targetUrl);
     if (isBlockedPrivateHost(parsedTarget.hostname)) return null;
-    const { getCdpStatus, cdpExtractPageContent } = await import("@/lib/browser-cdp");
-    const cdp = await getCdpStatus();
+    const { getActiveBrowserCdpPort, getCdpStatus, cdpExtractPageContent } = await import("@/lib/browser-cdp");
+    const activePort = getActiveBrowserCdpPort();
+    const cdp = await getCdpStatus(activePort);
     if (!cdp.connected) return null;
     const matchingTab = cdp.tabs.find((t) => {
       try {

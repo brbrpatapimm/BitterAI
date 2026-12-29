@@ -172,7 +172,10 @@ export async function acquireWarmChromiumBrowser(exe: string): Promise<WarmPrevi
   }
 }
 
-export async function openWarmPreviewTab(port: number): Promise<{ id: string; wsUrl: string }> {
+export async function openWarmPreviewTab(
+  port: number,
+  options?: { allowExistingFallback?: boolean }
+): Promise<{ id: string; wsUrl: string; owned: boolean }> {
   for (const method of ["PUT", "GET"] as const) {
     try {
       const res = await fetch(`http://127.0.0.1:${port}/json/new?about:blank`, {
@@ -182,12 +185,15 @@ export async function openWarmPreviewTab(port: number): Promise<{ id: string; ws
       if (res.ok) {
         const tab = (await res.json()) as { id?: string; webSocketDebuggerUrl?: string };
         if (tab.id && tab.webSocketDebuggerUrl) {
-          return { id: tab.id, wsUrl: tab.webSocketDebuggerUrl };
+          return { id: tab.id, wsUrl: tab.webSocketDebuggerUrl, owned: true };
         }
       }
     } catch {
       // try fallback
     }
+  }
+  if (options?.allowExistingFallback === false) {
+    throw new Error("Failed to open isolated CDP tab in warm headless browser.");
   }
   const listRes = await fetch(`http://127.0.0.1:${port}/json/list`, {
     signal: AbortSignal.timeout(5_000),
@@ -196,7 +202,7 @@ export async function openWarmPreviewTab(port: number): Promise<{ id: string; ws
     const list = (await listRes.json()) as Array<{ id?: string; type?: string; webSocketDebuggerUrl?: string }>;
     const page = list.find((item) => item.type === "page" && item.id && item.webSocketDebuggerUrl);
     if (page?.id && page.webSocketDebuggerUrl) {
-      return { id: page.id, wsUrl: page.webSocketDebuggerUrl };
+      return { id: page.id, wsUrl: page.webSocketDebuggerUrl, owned: false };
     }
   }
   throw new Error("Failed to open CDP tab in warm headless browser.");

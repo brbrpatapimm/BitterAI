@@ -1,8 +1,13 @@
 import "server-only";
 
+import {
+  getActiveBrowserCdpPort,
+  isManualControlPaused,
+  reportAiBrowserActivity,
+} from "./live-mirror-state";
 import { listCdpPageTabs, pickBestTab, sleep } from "./pool";
 import { CdpSession } from "./session";
-import { DEFAULT_CDP_PORT, type CdpActionResult } from "./types";
+import { type CdpActionResult } from "./types";
 
 const YOUTUBE_SEARCH_SNAP_SCRIPT = `(() => {
   const seen = new Set();
@@ -241,8 +246,15 @@ export async function cdpSearchYouTube(
   query: string,
   autoplayFirst = false,
   tabMatch = "youtube",
-  port = DEFAULT_CDP_PORT
+  port = getActiveBrowserCdpPort()
 ): Promise<CdpActionResult> {
+  if (isManualControlPaused()) {
+    return {
+      ok: false,
+      method: "cdp_youtube_search",
+      error: "Virtual Browser is under manual user control. Click Resume AI before continuing browser automation.",
+    };
+  }
   const wantsPlaylist = /\b(playlist|mix|album|full album|kompilasi)\b/i.test(query);
   const searchUrl = `https://www.youtube.com/results?search_query=${encodeURIComponent(query.trim())}`;
   const tabs = await listCdpPageTabs(port);
@@ -251,9 +263,10 @@ export async function cdpSearchYouTube(
     return {
       ok: false,
       method: "cdp_youtube_search",
-      error: "No open browser tab available on CDP port 9222.",
+      error: `No open browser tab available on CDP port ${port}.`,
     };
   }
+  reportAiBrowserActivity({ status: "Controlling", targetLabel: query });
 
   const session = await CdpSession.acquire(tab.webSocketDebuggerUrl);
   try {
