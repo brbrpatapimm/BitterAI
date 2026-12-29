@@ -17,6 +17,50 @@ export interface ToolResultBudgetOutcome {
   spillPath?: string;
 }
 
+const MAX_FLAT_SPILL_FILES = 60;
+const FLAT_SPILL_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+
+function pruneFlatSpillFiles(dir: string): void {
+  try {
+    const now = Date.now();
+    const entries: Array<{ full: string; mtimeMs: number }> = [];
+    for (const name of fs.readdirSync(dir)) {
+      if (!name.endsWith(".log")) continue;
+      const full = path.join(dir, name);
+      try {
+        const st = fs.statSync(full);
+        if (st.isFile()) entries.push({ full, mtimeMs: st.mtimeMs });
+      } catch {
+        // Ignore racing file
+      }
+    }
+    const survivors: typeof entries = [];
+    for (const item of entries) {
+      if (now - item.mtimeMs > FLAT_SPILL_TTL_MS) {
+        try {
+          fs.unlinkSync(item.full);
+        } catch {
+          // Ignore cleanup failure
+        }
+      } else {
+        survivors.push(item);
+      }
+    }
+    if (survivors.length >= MAX_FLAT_SPILL_FILES) {
+      survivors.sort((a, b) => a.mtimeMs - b.mtimeMs);
+      for (const drop of survivors.slice(0, survivors.length - MAX_FLAT_SPILL_FILES + 1)) {
+        try {
+          fs.unlinkSync(drop.full);
+        } catch {
+          // Ignore cleanup failure
+        }
+      }
+    }
+  } catch {
+    // Ignore pruning failure
+  }
+}
+
 /**
  * Caps oversized tool outputs (>16KB by default) into a compact head+tail preview
  * while persisting the full secret-redacted log to a scratch file with a pointer path.
@@ -45,6 +89,7 @@ export function budgetToolResultOutput(
   try {
     const dir = options?.spillDir ?? path.join(getBitterDataDir(), "terminal-spill");
     fs.mkdirSync(dir, { recursive: true });
+    pruneFlatSpillFiles(dir);
     const safeTool = toolName.replace(/[^a-zA-Z0-9_-]/g, "_").slice(0, 40) || "tool";
     const id = crypto.randomBytes(4).toString("hex");
     spillPath = path.join(dir, `${safeTool}-${Date.now()}-${id}.log`);

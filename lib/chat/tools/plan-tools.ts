@@ -140,19 +140,31 @@ export function handleUpdatePlan(context: ToolExecutionContext): ToolExecutionRe
     isPlanMode
   );
 
-  if (normalizedSteps.length > 0) {
-    toolTurn.currentPlanSteps = normalizedSteps;
-    if (context.activeConversationId) {
-      try {
-        syncSessionPlanDoc(context.activeConversationId, {
-          steps: normalizedSteps,
-        });
-      } catch {
-        // Non-fatal session doc sync
-      }
-    }
-    syncPlanToClient(true);
+  if (normalizedSteps.length === 0) {
+    chatMessages.push({
+      role: "tool",
+      tool_call_id: call.id,
+      content: JSON.stringify({
+        ok: false,
+        count: 0,
+        error:
+          "update_plan requires a non-empty `steps` array of `{ title, status }` objects (do not pass shell commands or prose). Continue executing the task or call update_plan with valid steps.",
+      }),
+    });
+    return;
   }
+
+  toolTurn.currentPlanSteps = normalizedSteps;
+  if (context.activeConversationId) {
+    try {
+      syncSessionPlanDoc(context.activeConversationId, {
+        steps: normalizedSteps,
+      });
+    } catch {
+      // Non-fatal session doc sync
+    }
+  }
+  syncPlanToClient(true);
 
   chatMessages.push({
     role: "tool",

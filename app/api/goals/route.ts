@@ -42,7 +42,7 @@ const goalActionSchema = z.discriminatedUnion("action", [
     action: z.literal("resume"),
     conversationId: CONVERSATION_ID_SCHEMA,
     maxRounds: z.number().int().min(1).max(500).nullable().optional(),
-    stepsPerRound: z.number().int().min(4).max(120).optional(),
+    stepsPerRound: z.number().int().min(4).max(120).nullable().optional(),
   }),
   z.object({
     action: z.literal("cancel"),
@@ -57,7 +57,7 @@ const goalActionSchema = z.discriminatedUnion("action", [
     action: z.literal("update"),
     conversationId: CONVERSATION_ID_SCHEMA,
     maxRounds: z.number().int().min(1).max(500).nullable().optional(),
-    stepsPerRound: z.number().int().min(4).max(120).optional(),
+    stepsPerRound: z.number().int().min(4).max(120).nullable().optional(),
     autoContinue: z.boolean().optional(),
     objective: z.string().trim().min(1).max(800).optional(),
   }),
@@ -136,10 +136,14 @@ export async function POST(request: Request) {
       return NextResponse.json({ ok: true, goal });
     }
     case "resume": {
-      const goal = resumeGoal(data.conversationId, {
-        ...(data.maxRounds !== undefined ? { maxRounds: data.maxRounds } : {}),
-        ...(data.stepsPerRound !== undefined ? { stepsPerRound: data.stepsPerRound } : {}),
-      });
+      const overrides =
+        data.maxRounds !== undefined || data.stepsPerRound !== undefined
+          ? {
+              ...(data.maxRounds !== undefined ? { maxRounds: data.maxRounds } : {}),
+              ...(data.stepsPerRound !== undefined ? { stepsPerRound: data.stepsPerRound } : {}),
+            }
+          : undefined;
+      const goal = resumeGoal(data.conversationId, overrides);
       return NextResponse.json({ ok: true, goal });
     }
     case "cancel": {

@@ -335,7 +335,7 @@ export async function handleEditFile(context: ToolExecutionContext): Promise<Too
     });
   } else if (!rawEdits && !target && !startAnchor && !insertAfter) {
     const receivedKeys = Object.keys(args).filter((k) => k !== "path" && k !== "Path").join(", ");
-    const diagErr = `Target text cannot be empty (received keys: ${receivedKeys || "none"}). Pass exact 'target' and 'replacement' strings, or an 'edits' array, or use write_file for full-file writes.`;
+    const diagErr = `Target text cannot be empty (received keys: ${receivedKeys || "none"}). Copy the exact existing lines into 'target' (or pass 'edits' / 'start_anchor' / 'insert_after'), or use write_file(path, content) for full-file replacements.`;
     send("tool_call", { name: "edit_file", path: rawPath });
     recordToolEditFailure(toolTurn, diagErr, false);
     chatMessages.push({

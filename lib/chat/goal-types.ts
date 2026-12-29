@@ -5,7 +5,7 @@
 export const GOAL_SCHEMA_VERSION = 1;
 export const GOAL_MAX_STEPS = 24;
 export const GOAL_MAX_WALL_CLOCK_MS = 20 * 60_000;
-export const GOAL_DEFAULT_MAX_ROUNDS = 12;
+export const GOAL_DEFAULT_MAX_ROUNDS: number | null = null;
 export const GOAL_MAX_STALL_ROUNDS = 3;
 export const GOAL_MAX_CONSECUTIVE_LOOP_BREAKERS = 2;
 export const GOAL_MAX_HISTORY_ROUNDS = 40;
@@ -37,13 +37,13 @@ export type GoalVerificationStatus =
   | "unavailable";
 
 export interface GoalOptions {
-  /** Maximum autonomous continuation rounds (`null` = unlimited). */
+  /** Maximum autonomous continuation passes (`null` = unlimited continuous end-to-end). */
   maxRounds: number | null;
-  /** Maximum agent steps per round segment. */
-  stepsPerRound: number;
-  /** Wall-clock timeout budget per round segment (ms). */
-  roundWallClockMs: number;
-  /** When false, behaves as a single-round bounded `/goal` turn. */
+  /** Maximum agent steps per continuous pass (`null` = unlimited end-to-end). */
+  stepsPerRound: number | null;
+  /** Wall-clock timeout budget per continuous pass in ms (`null` = unlimited end-to-end). */
+  roundWallClockMs: number | null;
+  /** When false, pauses after the first pass if completion sentinel was not emitted. */
   autoContinue: boolean;
 }
 
@@ -78,8 +78,8 @@ export interface PersistedGoalState {
   status: GoalStatus;
   round: number;
   maxRounds: number | null;
-  stepsPerRound: number;
-  roundWallClockMs: number;
+  stepsPerRound: number | null;
+  roundWallClockMs: number | null;
   autoContinue: boolean;
   totalSteps: number;
   totalToolCalls: number;

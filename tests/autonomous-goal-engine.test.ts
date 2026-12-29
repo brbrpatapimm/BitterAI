@@ -82,8 +82,9 @@ describe("autonomous /goal command parsing & contracts", () => {
     expect(plain.invoked).toBe(true);
     expect(plain.action).toBe("start");
     expect(plain.objective).toBe("build SDK and verify tests");
-    expect(plain.options.maxRounds).toBe(GOAL_DEFAULT_MAX_ROUNDS);
-    expect(plain.options.stepsPerRound).toBe(GOAL_MAX_STEPS);
+    expect(plain.options.maxRounds).toBeNull();
+    expect(plain.options.stepsPerRound).toBeNull();
+    expect(plain.options.roundWallClockMs).toBeNull();
     expect(plain.options.autoContinue).toBe(true);
     expect(plain.hasExplicitFlags).toBe(false);
 
@@ -110,24 +111,27 @@ describe("autonomous /goal command parsing & contracts", () => {
     expect(parseGoalCommand("normal chat message").invoked).toBe(false);
   });
 
-  it("builds execution contract and strips raw HTML sentinel comments cleanly", () => {
-    const contract = buildGoalExecutionContract("Ship auth tests", {
+  it("builds end-to-end execution contract and strips raw HTML sentinel comments cleanly", () => {
+    const continuous = buildGoalExecutionContract("Ship auth tests");
+    expect(continuous).toContain('mode="end_to_end"');
+    expect(continuous).not.toContain("round=");
+    expect(continuous).not.toContain("max_rounds=");
+    expect(continuous).toContain(GOAL_COMPLETE_SENTINEL);
+    expect(continuous).toContain(GOAL_CANCELLED_SENTINEL);
+
+    const bounded = buildGoalExecutionContract("Ship auth tests", {
       stepsPerRound: 24,
-      maxRounds: null,
-      round: 3,
+      maxRounds: 3,
       autoContinue: true,
     });
-    expect(contract).toContain('max_steps="24"');
-    expect(contract).toContain('round="3"');
-    expect(contract).toContain('max_rounds="unlimited"');
-    expect(contract).toContain(GOAL_COMPLETE_SENTINEL);
-    expect(contract).toContain(GOAL_CANCELLED_SENTINEL);
+    expect(bounded).toContain('max_steps="24"');
+    expect(bounded).toContain('max_rounds="3"');
 
     expect(stripGoalSentinels(`All done!\n\n${GOAL_COMPLETE_SENTINEL}\n`)).toBe("All done!");
     expect(stripGoalSentinels(`Stopped.\n${GOAL_CANCELLED_SENTINEL}`)).toBe("Stopped.");
   });
 
-  it("omits round=1 contract block on /goal resume and bare /goal to avoid conflicting audit rounds", () => {
+  it("omits contract block on /goal resume and bare /goal to avoid conflicting start instructions", () => {
     const startReq = resolveChatRequest({
       data: {
         message: "/goal build webhook SDK",
@@ -136,7 +140,7 @@ describe("autonomous /goal command parsing & contracts", () => {
         fromQueue: false,
       },
     });
-    expect(startReq.goalContractBlock).toContain('round="1"');
+    expect(startReq.goalContractBlock).toContain('mode="end_to_end"');
 
     const resumeReq = resolveChatRequest({
       data: {
@@ -415,8 +419,9 @@ describe("persistent goal store & restart reconciliation", () => {
     expect(afterRound.touchedFiles).toEqual(["app/api/a.ts", "app/api/b.ts"]);
 
     const auditPrompt = buildGoalContinuationPrompt(afterRound, "Finish remaining routes.");
-    expect(auditPrompt).toContain('round="2"');
-    expect(auditPrompt).toContain('max_rounds="4"');
+    expect(auditPrompt).toContain('mode="end_to_end"');
+    expect(auditPrompt).not.toContain('round="');
+    expect(auditPrompt).not.toContain('max_rounds="');
     expect(auditPrompt).toContain("app/api/a.ts");
     expect(auditPrompt).toContain("cp_123");
 

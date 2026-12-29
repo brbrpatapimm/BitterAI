@@ -1,7 +1,10 @@
 import type OpenAI from "openai";
 import { type ChatCompressionMessage } from "@/lib/bitter-guards";
 import { computeContextBudgetStats, microCompactConversationHistory, semanticCompactConversationHistory } from "@/lib/context-compactor";
+import { applyIncomingSessionEvent, readSessionRecoverySnapshot } from "@/lib/chat/session-recovery";
 import type { PreparedChatTurn } from "@/lib/chat/prepare-chat-turn";
+
+const AUTO_COMPACT_KEEP_TAIL_ROWS = 4;
 
 interface PrepareStepContextInput {
   computeStepBudgetChars: () => 420000 | 96000 | 44000;
@@ -14,6 +17,9 @@ interface PrepareStepContextInput {
   loopBreaker?: import("@/lib/guards/loop-breaker").ToolLoopBreaker;
   modelChain: PreparedChatTurn["modelChain"];
   traceRecorder: import("@/lib/chat/turn-state").TurnTraceRecorder;
+  activeConversationId?: string;
+  historyRows?: PreparedChatTurn["historyRows"];
+  recoveryDataDir?: string;
 }
 
 export async function prepareStepContext({
@@ -27,6 +33,9 @@ export async function prepareStepContext({
   loopBreaker,
   modelChain,
   traceRecorder,
+  activeConversationId,
+  historyRows,
+  recoveryDataDir,
 }: PrepareStepContextInput) {
   const stepCompressBudget = computeStepBudgetChars();
   if (step === 0) {
@@ -122,6 +131,46 @@ export async function prepareStepContext({
         traceRecorder.recordGuard(
           `context_compact:auto_${semRes.usedLlm ? "llm" : "deterministic"}`
         );
+        if (activeConversationId && semRes.summaryBlock?.trim()) {
+          try {
+            const { snapshot } = readSessionRecoverySnapshot(activeConversationId, recoveryDataDir);
+            const chronoWithIds = [...(historyRows ?? [])]
+              .reverse()
+              .filter(
+                (r): r is { id: string; role: string; content: string; tool_calls: unknown } =>
+                  "id" in r &&
+                  typeof r.id === "string" &&
+                  Boolean(r.id.trim()) &&
+                  (r.role === "user" || r.role === "assistant") &&
+                  !(r.role === "user" && /^\/compact\b/i.test((r.content || "").trim()))
+              );
+            const cutoff = Math.max(0, chronoWithIds.length - AUTO_COMPACT_KEEP_TAIL_ROWS);
+            const compactedMessageIds = chronoWithIds.slice(0, cutoff).map((r) => r.id);
+            if (compactedMessageIds.length > 0) {
+              const tailMessageIds = chronoWithIds.slice(cutoff).map((r) => r.id);
+              const prevIds = snapshot.compactionBoundary?.compactedMessageIds ?? [];
+              const mergedUniqueCount = new Set([...prevIds, ...compactedMessageIds]).size;
+              const nextSeq = snapshot.lastCommittedEventSeq + 1;
+              applyIncomingSessionEvent({
+                conversationId: activeConversationId,
+                baseDataDir: recoveryDataDir,
+                event: {
+                  id: `compact_auto_${activeConversationId}_${nextSeq}_${Date.now()}`,
+                  seq: nextSeq,
+                  kind: "compaction_committed",
+                  summaryBlock: semRes.summaryBlock.trim(),
+                  compactedMessageIds,
+                  tailMessageIds,
+                  coveredCount: mergedUniqueCount,
+                  usedLlm: semRes.usedLlm,
+                  fallbackReason: semRes.telemetry?.fallbackReason ?? null,
+                },
+              });
+            }
+          } catch {
+            // Non-fatal compaction persistence error; keep in-turn compaction active
+          }
+        }
         send("context_compacted", {
           tier: "semantic",
           manual: false,

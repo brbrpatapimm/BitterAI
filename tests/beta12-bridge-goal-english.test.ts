@@ -158,16 +158,20 @@ describe("beta.12 fixes: ACP XML bridge, language-agnostic learning, /goal & Eng
     expect((md.match(/Target text cannot be empty/g) ?? []).length).toBe(1);
   });
 
-  it("/goal: parses objective, enforces 24-step cap contract, and checks completion sentinel", () => {
+  it("/goal: parses objective, uses continuous end-to-end contract by default, and checks completion sentinel", () => {
     expect(parseGoalCommand("fix login").invoked).toBe(false);
     const parsed = parseGoalCommand("/goal build and verify webhook SDK");
     expect(parsed.invoked).toBe(true);
     expect(parsed.objective).toBe("build and verify webhook SDK");
+    expect(parsed.options.maxRounds).toBeNull();
+    expect(parsed.options.stepsPerRound).toBeNull();
+    expect(parsed.options.roundWallClockMs).toBeNull();
     expect(GOAL_MAX_STEPS).toBe(24);
     expect(GOAL_MAX_WALL_CLOCK_MS).toBe(20 * 60_000);
 
     const contract = buildGoalExecutionContract(parsed.objective);
-    expect(contract).toContain('max_steps="24"');
+    expect(contract).toContain('mode="end_to_end"');
+    expect(contract).not.toContain('max_steps="');
     expect(contract).toContain(GOAL_COMPLETE_SENTINEL);
     expect(hasGoalCompletionSentinel(`Done ${GOAL_COMPLETE_SENTINEL}`)).toBe(true);
     expect(hasGoalCompletionSentinel("Still working")).toBe(false);

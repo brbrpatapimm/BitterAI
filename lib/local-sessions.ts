@@ -95,24 +95,79 @@ function summarizeToolCallsForLocalMirror(
   });
 }
 
-function pruneOldLocalSessions(): void {
+const ORPHAN_SESSION_GRACE_MS = 24 * 60 * 60 * 1000;
+const SESSION_ARTIFACT_ID_RE = /^[a-zA-Z0-9_-]{8,80}$/;
+
+function toSessionDocDirId(id: string): string {
+  return id.replace(/[^a-zA-Z0-9_-]/g, "").slice(0, 64);
+}
+
+export function pruneOldLocalSessions(baseDataDir?: string): void {
   try {
-    const dir = getSessionsDir();
-    const files = fs
-      .readdirSync(dir)
-      .filter((f) => f.endsWith(".json"))
+    const dir = baseDataDir ? path.join(baseDataDir, "sessions") : getSessionsDir();
+    if (!fs.existsSync(dir)) return;
+    const now = Date.now();
+    const allEntries = fs.readdirSync(dir);
+    const files = allEntries
+      .filter((f) => f.endsWith(".json") && !f.endsWith(".recovery.json"))
       .map((f) => {
         const full = path.join(dir, f);
         const mtime = fs.statSync(full).mtimeMs;
-        return { full, mtime };
+        return { name: f, id: f.slice(0, -".json".length), full, mtime };
       })
       .sort((a, b) => b.mtime - a.mtime);
 
+    const survivingIds = new Set<string>();
+    for (const f of files.slice(0, MAX_LOCAL_SESSIONS)) {
+      survivingIds.add(f.id);
+      const docId = toSessionDocDirId(f.id);
+      if (docId) survivingIds.add(docId);
+    }
+
+    const prunedIds = new Set<string>();
     for (const stale of files.slice(MAX_LOCAL_SESSIONS)) {
+      prunedIds.add(stale.id);
+      const docId = toSessionDocDirId(stale.id);
+      if (docId) prunedIds.add(docId);
       try {
         fs.unlinkSync(stale.full);
       } catch {
         // Ignore cleanup failure
+      }
+    }
+
+    // Remove companion artifacts (`<id>.recovery.json`, `<id>.session.md`, `<id>.md`, `<id>/`)
+    // immediately for explicitly pruned sessions, or after a 24h grace window for older orphans.
+    for (const entry of allEntries) {
+      if (entry.endsWith(".json") && !entry.endsWith(".recovery.json")) continue;
+      const full = path.join(dir, entry);
+      try {
+        const st = fs.statSync(full);
+        let baseId: string | null = null;
+        if (st.isDirectory()) {
+          if (SESSION_ARTIFACT_ID_RE.test(entry)) baseId = entry;
+        } else if (entry.endsWith(".recovery.json")) {
+          baseId = entry.slice(0, -".recovery.json".length);
+        } else if (entry.endsWith(".session.md")) {
+          baseId = entry.slice(0, -".session.md".length);
+        } else if (entry.endsWith(".md")) {
+          baseId = entry.slice(0, -".md".length);
+        }
+        if (!baseId || survivingIds.has(baseId) || survivingIds.has(toSessionDocDirId(baseId))) {
+          continue;
+        }
+        const isExplicitlyPruned =
+          prunedIds.has(baseId) || prunedIds.has(toSessionDocDirId(baseId));
+        const isStaleOrphan =
+          SESSION_ARTIFACT_ID_RE.test(baseId) && now - st.mtimeMs > ORPHAN_SESSION_GRACE_MS;
+        if (!isExplicitlyPruned && !isStaleOrphan) continue;
+        if (st.isDirectory()) {
+          fs.rmSync(full, { recursive: true, force: true });
+        } else {
+          fs.unlinkSync(full);
+        }
+      } catch {
+        // Ignore racing entry or locked artifact
       }
     }
   } catch {

@@ -140,7 +140,6 @@ export function ChatComposer({ props, draft, isEmptyStartState, isStreamingThisC
             onResume={() => void onSendMessage("/goal resume")}
             onCancel={() => void mutateGoal("cancel")}
             onDismiss={() => void mutateGoal("clear")}
-            onUpdateMaxRounds={(maxRounds) => void mutateGoal("update", { maxRounds })}
           />
 
           {/* Antigravity-Style Interactive Question Dock right above the chat composer */}

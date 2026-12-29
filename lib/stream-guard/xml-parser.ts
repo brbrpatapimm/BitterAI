@@ -249,13 +249,18 @@ function parseUnclosedRemainderParams(remainder: string, args: Record<string, un
   for (let i = 0; i < opens.length; i++) {
     const cur = opens[i];
     const valueEnd = i + 1 < opens.length ? opens[i + 1].tagStart : remainder.length;
-    let rawVal = remainder.slice(cur.valueStart, valueEnd).replace(trailingCloseRe, "");
+    const rawSlice = remainder.slice(cur.valueStart, valueEnd);
+    const hadExplicitClose = trailingCloseRe.test(rawSlice);
+    trailingCloseRe.lastIndex = 0;
+    let rawVal = rawSlice.replace(trailingCloseRe, "");
     if (/>>\s*$/.test(rawVal)) rawVal = rawVal.replace(/>\s*$/, "");
     const cleaned = stripUnmatchedTrailingParamTag(
       cur.key,
       decodeXmlParamEntities(cur.key, cleanXmlParamValue(rawVal))
     );
-    if (cleaned) assignXmlParam(args, cur.key, rawVal, cur.forceString);
+    if (cleaned || hadExplicitClose) {
+      assignXmlParam(args, cur.key, rawVal, cur.forceString || (!cleaned && hadExplicitClose));
+    }
   }
 }
 
@@ -265,9 +270,25 @@ function parseXmlParameters(body: string): Record<string, unknown> {
     `${XML_PARAM_HEAD}(?:\\s*=\\s*["']?([a-zA-Z0-9_.-]+)["']?|\\s+name\\s*=\\s*(?:["']([^"']+)["']|([a-zA-Z0-9_.-]+)))([^>]*)>([\\s\\S]*?)${XML_PARAM_CLOSE}`,
     "gi"
   );
+  const lineAnchoredParamOpenRe = new RegExp(
+    `(?:^|\\r?\\n)[ \\t]*${XML_PARAM_HEAD}(?:\\s*=|\\s+name\\s*=)`,
+    "i"
+  );
+  const openCount = (body.match(new RegExp(`${XML_PARAM_HEAD}(?:\\s*=|\\s+name\\s*=)`, "gi")) ?? []).length;
+  const closeCount = (body.match(new RegExp(XML_PARAM_CLOSE, "gi")) ?? []).length;
+  const hasUnbalancedParamTags = openCount > closeCount;
+
   let lastIndex = 0;
   let m: RegExpExecArray | null;
+  let unclosedSplitStart: number | null = null;
   while ((m = closedRe.exec(body)) !== null) {
+    if (hasUnbalancedParamTags && lineAnchoredParamOpenRe.test(m[5])) {
+      // An earlier `<parameter=...>` lacked its closing `</parameter>` tag and swallowed
+      // a subsequent line-anchored parameter tag; split only from this match onward so
+      // previously cleanly-closed parameters (like `path`) are preserved.
+      unclosedSplitStart = m.index;
+      break;
+    }
     const key = (m[1] || m[2] || m[3] || "").trim();
     const forceString = /string\s*=\s*["']?true["']?/i.test(m[4] || "");
     if (key) {
@@ -284,9 +305,13 @@ function parseXmlParameters(body: string): Record<string, unknown> {
     lastIndex = closedRe.lastIndex;
   }
 
-  const remainder = body.slice(lastIndex);
-  if (remainder.trim()) {
-    parseUnclosedRemainderParams(remainder, args);
+  if (unclosedSplitStart !== null) {
+    parseUnclosedRemainderParams(body.slice(unclosedSplitStart), args);
+  } else {
+    const remainder = body.slice(lastIndex);
+    if (remainder.trim()) {
+      parseUnclosedRemainderParams(remainder, args);
+    }
   }
 
   // Fallback 1: JSON object placed directly inside <function=name>{...}</function>
