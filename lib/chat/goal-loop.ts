@@ -4,6 +4,7 @@ import { randomUUID } from "node:crypto";
 import { recordLocalSessionMessage } from "@/lib/local-sessions";
 import {
   formatGoalStatusMarkdown,
+  getDefaultGoalOptions,
   type GoalAction,
   type GoalOptions,
   type PersistedGoalState,
@@ -206,12 +207,7 @@ export async function handleGoalControlCommand(params: {
     return { handled: false, activeGoal: null };
   }
 
-  const options: GoalOptions = prepared.goalOptions ?? {
-    maxRounds: 12,
-    stepsPerRound: 24,
-    roundWallClockMs: 20 * 60_000,
-    autoContinue: true,
-  };
+  const options: GoalOptions = prepared.goalOptions ?? getDefaultGoalOptions();
 
   // Bare `/goal` with no objective resumes an existing non-terminal goal if one exists.
   if (!prepared.goalObjective?.trim()) {

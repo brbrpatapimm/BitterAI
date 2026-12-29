@@ -28,6 +28,15 @@ const PLAN_OR_NO_WRITE_RE =
 const QUESTION_LEAD_RE =
   /^\s*(?:what|why|how|which|should|would|could|can|is|are|do|does|explain|compare|apa|apakah|kenapa|mengapa|bagaimana|jelaskan|mending|lebih\s+baik|manakah|mana\s+yang|sebaiknya|haruskah|bandingkan)\b/i;
 
+const INTERROGATIVE_QUESTION_RE =
+  /\b(?:which|what|where|why|how|should\s+we|do\s+we\s+need|could\s+we|yang\s+mana|tinggal\s+(?:yang\s+)?mana|tinggal\s+apa|apa\s+saja|apakah|mana\s+yang|perlu\s+apa|harus\s+apa|gimana|bagaimana|kenapa|mengapa|sebaiknya|mending)\b/i;
+
+const LEADING_EDIT_IMPERATIVE_RE =
+  /^\s*(?:(?:please|tolong|coba|bantu)\s+)?(?:fix|edit|modify|update|change|refactor|implement|create|add|remove|delete|patch|rewrite|rename|migrate|build|perbaiki|ubah|editkan|buatkan|tambahkan|hapus|migrasi|implementasikan|benahi)\b/i;
+
+const EXPLICIT_EXECUTE_IMPERATIVE_RE =
+  /\b(?:langsung\s+(?:fix|perbaiki|kerjakan|ubah|edit|buat|implementasikan|benahi|eksekusi)|kerjakan\s+sekarang|perbaiki\s+sekarang|go\s+ahead\s+and\s+(?:fix|edit|implement|update)|please\s+(?:fix|edit|implement|update|apply)|apply\s+(?:the\s+)?(?:fix|patch|changes)|implement\s+now|fix\s+(?:it|this|them|all)\s+now)\b/i;
+
 const FALSE_ALL_PASSED_RE =
   /\b(all\s+tests?\s+passed|everything\s+passed|fully\s+verified|verified\s+cleanly|semua\s+tes\s+lulus|semuanya\s+lulus|berhasil\s+diverifikasi|terverifikasi\s+penuh)\b/i;
 
@@ -86,7 +95,19 @@ export function classifyTurnTaskKind(input: {
   if (input.hadUiReferences && !(EDIT_REQUEST_RE.test(msgForEditIntent) && targetsConcreteFile)) {
     return "plan";
   }
-  if (EDIT_REQUEST_RE.test(msgForEditIntent) && !QUESTION_LEAD_RE.test(msg)) return "edit";
+  const proseForQuestionCheck = msg
+    .replace(/```[\s\S]*?```/g, " ")
+    .replace(/`[^`\n]+`/g, " ")
+    .replace(/https?:\/\/\S+/gi, " ");
+  const hasExplicitEditImperative =
+    LEADING_EDIT_IMPERATIVE_RE.test(proseForQuestionCheck) ||
+    EXPLICIT_EXECUTE_IMPERATIVE_RE.test(proseForQuestionCheck);
+  const isQuestionOnly =
+    QUESTION_LEAD_RE.test(msg) ||
+    (proseForQuestionCheck.includes("?") &&
+      INTERROGATIVE_QUESTION_RE.test(proseForQuestionCheck) &&
+      !hasExplicitEditImperative);
+  if (EDIT_REQUEST_RE.test(msgForEditIntent) && !isQuestionOnly) return "edit";
   if (input.hadVerification && !msg) return "verify";
   return ANALYSIS_RE.test(msg) ? "analysis" : "question";
 }

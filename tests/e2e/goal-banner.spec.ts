@@ -3,7 +3,7 @@ import { appOrigin, conversationId, fixtureOrigin, userId, workspaceId } from ".
 
 const TIMESTAMP = "2026-12-26T00:00:00.000Z";
 
-test("renders sidebar goal badge, live GoalStatusBanner, limit picker, cancel, and dismiss", async ({ page, request }) => {
+test("renders sidebar goal badge, live end-to-end GoalStatusBanner, cancel, and dismiss", async ({ page, request }) => {
   const reset = await request.post(`${fixtureOrigin}/test/reset`);
   expect(reset.ok()).toBe(true);
   const seed = await request.post(`${fixtureOrigin}/test/seed`, {
@@ -116,10 +116,6 @@ test("renders sidebar goal badge, live GoalStatusBanner, limit picker, cancel, a
   await expect(banner.getByText(/Round\s+\d+/i)).toHaveCount(0);
   await expect(banner.getByText(/10 steps · 8 tools/)).toBeVisible();
 
-  await banner.getByRole("button", { name: /^Paused$/i }).click();
-  await page.getByRole("menuitem", { name: "Unlimited (∞)" }).click();
-  await expect(banner.getByText("Paused")).toBeVisible();
-
   await banner.getByRole("button", { name: "Cancel" }).click();
   const cancelledBanner = page.locator('[data-goal-status-banner="cancelled"]');
   await expect(cancelledBanner).toBeVisible();
@@ -128,7 +124,6 @@ test("renders sidebar goal badge, live GoalStatusBanner, limit picker, cancel, a
   await expect(page.locator("[data-goal-status-banner]")).toHaveCount(0);
 
   expect(postedActions).toEqual([
-    expect.objectContaining({ action: "update", conversationId, maxRounds: null }),
     expect.objectContaining({ action: "cancel", conversationId }),
     expect.objectContaining({ action: "clear", conversationId }),
   ]);

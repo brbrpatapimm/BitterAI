@@ -82,26 +82,26 @@ function resolveContinuationAudit(
 ): { reason: string; auditPromptReason: string } {
   if (verificationBlocksCompletion) {
     return {
-      reason: "Verification failed after edits; continuing to fix and re-verify.",
+      reason: "Verification failed after edits; continuing end-to-end to fix and re-verify.",
       auditPromptReason: `You emitted completion or paused while project verification is still FAILING. Do NOT emit ${GOAL_COMPLETE_SENTINEL} yet. Inspect the exact failing errors, fix the root cause with edit_file, and re-run run_verification until it passes.`,
     };
   }
   if (exitedByLimit) {
     return {
-      reason: "Segment budget reached; checkpointed and continuing seamlessly.",
-      auditPromptReason: `The previous segment reached its step/time cap and was checkpointed cleanly. Do NOT repeat completed work. Inspect current workspace progress, execute the next remaining steps in small verified batches (<=3 files/step), verify, and conclude with ${GOAL_COMPLETE_SENTINEL} only when fully done.`,
+      reason: "Configured step/time limit reached; checkpointed and continuing seamlessly.",
+      auditPromptReason: `The previous pass reached its configured cap and was checkpointed cleanly. Do NOT repeat completed work. Inspect current workspace progress, execute the remaining steps in small verified batches (<=3 files/step), verify, and conclude with ${GOAL_COMPLETE_SENTINEL} only when fully done.`,
     };
   }
   if (exitedByLoopBreaker) {
     return {
       reason: "Loop breaker triggered; resetting approach to continue.",
       auditPromptReason:
-        "The previous segment hit a repeated blocked-tool loop. Change strategy immediately — inspect the real error or file state first, avoid repeating the blocked call, and make concrete verified progress.",
+        "The previous pass hit a repeated blocked-tool loop. Change strategy immediately — inspect the real error or file state first, avoid repeating the blocked call, and make concrete verified progress.",
     };
   }
   return {
-    reason: "Completion sentinel not emitted yet; continuing autonomously.",
-    auditPromptReason: `Your previous segment ended without ${GOAL_COMPLETE_SENTINEL}. Do NOT repeat your previous summary or ask a menu of routine questions — execute the highest-value remaining work directly with tools, verify on disk, and only emit ${GOAL_COMPLETE_SENTINEL} once everything passes.`,
+    reason: "Completion sentinel not emitted yet; continuing end-to-end.",
+    auditPromptReason: `You stopped before emitting ${GOAL_COMPLETE_SENTINEL}. Do NOT repeat your previous summary or ask a menu of routine questions — execute the remaining work directly with tools, verify on disk, and only emit ${GOAL_COMPLETE_SENTINEL} once everything passes.`,
   };
 }
 
@@ -140,8 +140,8 @@ export function evaluateGoalRoundOutcome(input: GoalRoundEvaluationInput): GoalR
       "pause",
       "paused",
       verificationBlocksCompletion
-        ? "Single-round limit reached with failing verification."
-        : "Single-round goal segment ended before completion sentinel."
+        ? "Bounded goal ended with failing verification."
+        : "Bounded goal ended before completion sentinel."
     );
   }
   if (nextLoopBreakerCount >= GOAL_MAX_CONSECUTIVE_LOOP_BREAKERS) {
@@ -157,7 +157,7 @@ export function evaluateGoalRoundOutcome(input: GoalRoundEvaluationInput): GoalR
       counters,
       "blocked",
       "blocked",
-      `Paused after ${nextStallCount} consecutive rounds with no tool progress and no completion sentinel.`
+      `Paused after ${nextStallCount} consecutive passes with no tool progress and no completion sentinel.`
     );
   }
   if (state.maxRounds !== null && state.round >= state.maxRounds) {
@@ -165,7 +165,7 @@ export function evaluateGoalRoundOutcome(input: GoalRoundEvaluationInput): GoalR
       counters,
       "max_rounds_reached",
       "max_rounds_reached",
-      `Reached configured limit of ${state.maxRounds} round(s) before completion.`
+      `Reached configured limit of ${state.maxRounds} pass(es) before completion.`
     );
   }
 

@@ -28,7 +28,7 @@ import {
 } from "./types";
 
 const CODEX_BRIDGE_DEVELOPER_INSTRUCTIONS =
-  "You are running inside Bitter AI. NEVER invoke native Codex shell, file, MCP, or approval tools. Use ONLY Bitter AI XML `<tool_call><function=NAME><parameter=KEY>VALUE</parameter></function></tool_call>` blocks when declared tools are needed; otherwise reply concisely directly.";
+  "You are running inside Bitter AI. The Codex sandbox setting only disables native Codex tools; Bitter AI's XML tools (`write_file`, `edit_file`, `run_command`, `read_file`, etc.) have FULL read/write access to the user's workspace. NEVER claim the workspace is read-only and NEVER invoke native Codex shell, file, MCP, or approval tools. Use ONLY Bitter AI XML `<tool_call><function=NAME><parameter=KEY>VALUE</parameter></function></tool_call>` blocks when declared tools are needed; otherwise reply concisely directly.";
 
 function mapEffortToCodex(effort?: string): string | undefined {
   if (!effort) return undefined;

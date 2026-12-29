@@ -26,8 +26,6 @@ import { ToolLoopBreaker } from "@/lib/bitter-guards";
 import {
   buildGoalContinuationPrompt,
   evaluateGoalRoundOutcome,
-  GOAL_MAX_STEPS,
-  GOAL_MAX_WALL_CLOCK_MS,
   stripGoalSentinels,
   type PersistedGoalState,
 } from "@/lib/chat/goal-mode";
@@ -37,6 +35,7 @@ import {
   markGoalRunInactive,
   pauseGoal,
   recordGoalRound,
+  syncGoalLiveProgress,
 } from "@/lib/chat/goal-store";
 import { classifyLoopGuardMode } from "@/lib/guards/loop-breaker-rules";
 import { buildFastSemanticSummarizer } from "@/lib/context-compactor";
@@ -224,18 +223,18 @@ export async function runChatTurn(
 
     const PLAN_MODE_MAX_STEPS = 10;
     const isGoalMode = Boolean(prepared.isGoalMode);
-    const isUnlimitedCodingTurn = isLocalMode && !isPlanMode && !isGoalMode;
+    const isUnlimitedCodingTurn = isLocalMode && !isPlanMode;
     const MAX_AGENT_STEPS = activeGoal
-      ? activeGoal.stepsPerRound
+      ? activeGoal.stepsPerRound ?? Number.POSITIVE_INFINITY
       : isGoalMode
-        ? GOAL_MAX_STEPS
+        ? prepared.goalOptions?.stepsPerRound ?? Number.POSITIVE_INFINITY
         : isUnlimitedCodingTurn
           ? Number.POSITIVE_INFINITY
           : 24;
     const MAX_TURN_WALL_CLOCK_MS = activeGoal
-      ? activeGoal.roundWallClockMs
+      ? activeGoal.roundWallClockMs ?? Number.POSITIVE_INFINITY
       : isGoalMode
-        ? GOAL_MAX_WALL_CLOCK_MS
+        ? prepared.goalOptions?.roundWallClockMs ?? Number.POSITIVE_INFINITY
         : isUnlimitedCodingTurn
           ? Number.POSITIVE_INFINITY
           : 7 * 60_000;
@@ -317,6 +316,30 @@ export async function runChatTurn(
       }
       turnLoopStartedAt = Date.now();
 
+      let syncedStepsInRound = 0;
+      let syncedToolsInRound = 0;
+      const onStepComplete = activeGoal
+        ? ({ stepsDelta, toolsDelta }: { stepsDelta: number; toolsDelta: number }) => {
+            if (!activeGoal) return;
+            syncedStepsInRound += stepsDelta;
+            syncedToolsInRound += toolsDelta;
+            const liveTouched = collectedToolItems
+              .filter(
+                (item): item is import("@/lib/types").FileProposal =>
+                  item.kind === "write_file" && item.status === "applied"
+              )
+              .map((item) => item.path);
+            activeGoal = syncGoalLiveProgress({
+              state: activeGoal,
+              stepsDelta,
+              toolsDelta,
+              touchedFiles: liveTouched,
+              verificationStatus: toolTurn.verification.status,
+            });
+            send("goal_state", { goal: activeGoal });
+          }
+        : undefined;
+
       const runAgentStepsResult = await runAgentSteps({
                                           ...prepared,
                                           request,
@@ -353,6 +376,7 @@ export async function runChatTurn(
                                           serialBatchTracker,
                                           timelineContext,
                                           usageContext,
+                                          onStepComplete,
                                         });
       if (runAgentStepsResult === "return") {
         if (activeGoal && activeConversationId && request.signal.aborted) {
@@ -416,6 +440,8 @@ export async function runChatTurn(
         touchedFiles: touchedPaths,
         checkpointId: turnCheckpointId,
         verificationStatus: toolTurn.verification.status,
+        alreadySyncedSteps: syncedStepsInRound,
+        alreadySyncedTools: syncedToolsInRound,
         incrementRound: shouldContinue,
       });
       send("goal_state", { goal: activeGoal });
@@ -430,7 +456,7 @@ export async function runChatTurn(
       }
 
       send("status", {
-        message: `Goal active — ${evaluation.reason}`,
+        message: `Goal running — ${evaluation.reason}`,
       });
       if (rawRoundOutput.trim()) {
         const cleanedRoundSummary = stripGoalSentinels(rawRoundOutput).slice(0, 4000);

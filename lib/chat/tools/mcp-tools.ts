@@ -349,6 +349,19 @@ export async function handleMcpTool(
     binding.tool.inputSchema as Record<string, unknown> | undefined
   );
   if (checked.error) {
+    const siblingListTools = Array.from(mcpBindingMap.values())
+      .filter(
+        (b) =>
+          b.server.id === binding.server.id &&
+          b.functionName !== binding.functionName &&
+          /^(?:list_|get_servers|search_|find_)/i.test(b.tool.name)
+      )
+      .map((b) => b.functionName)
+      .slice(0, 3);
+    const discoveryHint =
+      siblingListTools.length > 0
+        ? `Call ${siblingListTools.join(" or ")} first to discover valid parameter values, then retry ${binding.functionName}.`
+        : undefined;
     const safeError = redactSecrets(checked.error, knownSecrets).slice(0, 240);
     const errItem: McpToolCallItem = {
       id: call.id || `mcp_${randomUUID().slice(0, 8)}`,
@@ -373,6 +386,7 @@ export async function handleMcpTool(
         ok: false,
         invalidArguments: true,
         error: checked.error,
+        ...(discoveryHint ? { hint: discoveryHint } : {}),
       }),
     });
     return;

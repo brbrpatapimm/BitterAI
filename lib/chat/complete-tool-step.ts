@@ -10,6 +10,47 @@ interface CompleteToolStepInput {
   send: import("@/lib/chat/sse-emitter").ChatSseEmitter;
   turnDirectVisionImages: { label: string; dataUrl: string; }[];
   chatMessages: PreparedChatTurn["chatMessages"];
+  collectedToolItems?: import("@/lib/types").AgentToolItem[];
+}
+
+function buildAskUserFallbackSummary(
+  turnProgress: import("@/lib/chat/turn-progress").TurnRunProgress,
+  toolTurn: import("@/lib/chat/tools/context").ToolTurnState,
+  collectedToolItems?: import("@/lib/types").AgentToolItem[]
+): string {
+  const parts: string[] = [];
+  const lastProse = turnProgress.lastStepText.trim();
+  if (lastProse) {
+    parts.push(lastProse);
+  }
+  const appliedFiles = Array.from(
+    new Set(
+      (collectedToolItems ?? [])
+        .filter(
+          (i): i is import("@/lib/types").FileProposal =>
+            i.kind === "write_file" && i.status === "applied" && Boolean(i.path)
+        )
+        .map((i) => i.path)
+    )
+  );
+  if (appliedFiles.length > 0 && !appliedFiles.some((f) => lastProse.includes(f))) {
+    const shown = appliedFiles.slice(-6).join(", ");
+    const extra = appliedFiles.length > 6 ? ` (+${appliedFiles.length - 6} more)` : "";
+    parts.push(`Progress saved across ${appliedFiles.length} file(s): ${shown}${extra}.`);
+  }
+  const askItem = [...(collectedToolItems ?? [])]
+    .reverse()
+    .find((i): i is import("@/lib/types").UserQuestionItem => i.kind === "ask_user");
+  if (askItem && askItem.questions.length > 0) {
+    const qLines = askItem.questions.map((q) => `- ${q.question}`).join("\n");
+    if (!parts.some((p) => p.includes(askItem.questions[0].question))) {
+      parts.push(`Waiting for your choice to continue:\n${qLines}`);
+    }
+  }
+  if (parts.length === 0 && toolTurn.hadFileEdits) {
+    parts.push("Progress has been saved. Please select an option above to continue.");
+  }
+  return parts.join("\n\n") || "Please select your preferred options above to continue.";
 }
 
 export function completeToolStep({
@@ -21,6 +62,7 @@ export function completeToolStep({
   send,
   turnDirectVisionImages,
   chatMessages,
+  collectedToolItems,
 }: CompleteToolStepInput) {
   if (preserveFinalWithPlanOnly) {
     return "break" as const;
@@ -47,7 +89,7 @@ export function completeToolStep({
   if (toolStep.emittedInteractiveAskUser) {
     turnProgress.emittedInteractiveAskUser = true;
     if (!toolTurn.assistantText.trim()) {
-      const askCaption = "Please select your preferred options above to continue.";
+      const askCaption = buildAskUserFallbackSummary(turnProgress, toolTurn, collectedToolItems);
       toolTurn.assistantText = askCaption;
       send("delta", { text: askCaption });
     }

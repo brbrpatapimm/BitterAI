@@ -214,6 +214,16 @@ const T2_WRITE_TOOLS = new Set([
 const T4_SENSITIVE_CMD_RE =
   /\b(rm\s+-rf|remove-item\b.*-recurse|del\s+\/[fsq]|format\s+[a-z]:|git\s+push\s+--force|git\s+reset\s+--hard|\.env\b|id_rsa|credentials|api[_-]?key|token|secret)\b/i;
 
+const T1_EXTRA_SAFE_TOOLS = new Set([
+  "ask_user",
+  "load_mcp_tools",
+  "present_plan",
+  "propose_connection",
+]);
+
+const READ_ONLY_MCP_TOOL_RE =
+  /^mcp__(?:[^_]|_(?!_))+__(?:ping|list_|get_|read_|search_|recall_|find_|check_|describe_|inspect_|status|help|.*_help$)/i;
+
 export function classifyToolRiskTier(
   toolName: string,
   args?: Record<string, unknown>
@@ -231,8 +241,11 @@ export function classifyToolRiskTier(
     }
     return "T2";
   }
-  if (T1_READ_TOOLS.has(name)) return "T1";
+  if (T1_READ_TOOLS.has(name) || T1_EXTRA_SAFE_TOOLS.has(name)) return "T1";
   if (T2_WRITE_TOOLS.has(name)) return "T2";
+  if (name.startsWith("mcp__") && READ_ONLY_MCP_TOOL_RE.test(name)) {
+    return "T1";
+  }
   if (
     name === "control_app" ||
     name === "control_browser" ||

@@ -197,12 +197,46 @@ export async function executeStepTools(context: ExecuteStepToolsInput) {
         }
       }
 
+      const hasEditPayload =
+        call.name !== "edit_file" ||
+        Boolean(
+          args.target ??
+            args.Target ??
+            args.target_content ??
+            args.targetContent ??
+            args.TargetContent ??
+            args.old_string ??
+            args.oldString ??
+            args.old_text ??
+            args.oldText ??
+            args.old_str ??
+            args.oldStr ??
+            args.old ??
+            args.find ??
+            args.search ??
+            args.before ??
+            args.original ??
+            args.edits ??
+            args.Edits ??
+            args.ReplacementChunks ??
+            args.replacement_chunks ??
+            args.chunks ??
+            args.hunks ??
+            args.start_anchor ??
+            args.startAnchor ??
+            args.StartAnchor ??
+            args.insert_after ??
+            args.insertAfter ??
+            args.InsertAfter
+        );
       const resolvedLoopPath =
-        canUseLocalFs && typeof args.path === "string" && args.path.trim()
-          ? resolveLocalPath(args.path, toolTurn.currentLocalCwd)
-          : typeof args.path === "string"
-            ? args.path
-            : undefined;
+        !hasEditPayload
+          ? undefined
+          : canUseLocalFs && typeof args.path === "string" && args.path.trim()
+            ? resolveLocalPath(args.path, toolTurn.currentLocalCwd)
+            : typeof args.path === "string"
+              ? args.path
+              : undefined;
       const loopCheck = loopBreaker.checkAndRecord(
         call.name,
         call.arguments || "{}",
@@ -475,7 +509,11 @@ export async function executeStepTools(context: ExecuteStepToolsInput) {
       toolTurn.taintSources?.length &&
       (classifyToolRiskTier(call.name, args) === "T3" || classifyToolRiskTier(call.name, args) === "T4")
     ) {
-      traceRecorder.recordGuard(`taint_active:${call.name}`);
+      toolTurn.taintLoggedTools = toolTurn.taintLoggedTools ?? new Set<string>();
+      if (!toolTurn.taintLoggedTools.has(call.name)) {
+        toolTurn.taintLoggedTools.add(call.name);
+        traceRecorder.recordGuard(`taint_active:${call.name}`);
+      }
     }
     const trackExplorationBeforeEdit = () => {
       stuckDetector.recordAction(call.name, targetHint || "");

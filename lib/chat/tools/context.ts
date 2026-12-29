@@ -39,6 +39,7 @@ export interface ToolTurnState {
   lastDesktopAction: string | undefined;
   hadMouseOrTypeAction: boolean;
   taintSources?: string[];
+  taintLoggedTools?: Set<string>;
   teamBudget?: import("@/lib/subagents/team-budget").TeamBudgetLedger;
 }
 

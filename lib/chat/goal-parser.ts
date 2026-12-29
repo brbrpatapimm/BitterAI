@@ -1,11 +1,8 @@
 import {
   GOAL_CANCELLED_SENTINEL,
   GOAL_COMPLETE_SENTINEL,
-  GOAL_DEFAULT_MAX_ROUNDS,
   GOAL_MAX_CONFIGURABLE_STEPS,
   GOAL_MAX_ROUND_TIMEOUT_MS,
-  GOAL_MAX_STEPS,
-  GOAL_MAX_WALL_CLOCK_MS,
   GOAL_MIN_ROUND_TIMEOUT_MS,
   GOAL_MIN_STEPS_PER_ROUND,
   type GoalAction,
@@ -48,9 +45,9 @@ const STATUS_LABELS: Record<GoalStatus, string> = {
 
 export function getDefaultGoalOptions(): GoalOptions {
   return {
-    maxRounds: GOAL_DEFAULT_MAX_ROUNDS,
-    stepsPerRound: GOAL_MAX_STEPS,
-    roundWallClockMs: GOAL_MAX_WALL_CLOCK_MS,
+    maxRounds: null,
+    stepsPerRound: null,
+    roundWallClockMs: null,
     autoContinue: true,
   };
 }
@@ -178,30 +175,31 @@ export function buildGoalExecutionContract(
     round?: number;
   }
 ): string {
-  const stepsPerRound = options?.stepsPerRound ?? GOAL_MAX_STEPS;
-  const maxRounds = options?.maxRounds === undefined ? GOAL_DEFAULT_MAX_ROUNDS : options.maxRounds;
-  const round = options?.round ?? 1;
-  const roundsLabel = maxRounds === null ? "unlimited" : String(maxRounds);
+  const stepsCap = options?.stepsPerRound ?? null;
+  const maxRounds = options?.maxRounds ?? null;
   const goalLine = objective
     ? `OBJECTIVE: ${objective.slice(0, 800)}`
     : "OBJECTIVE: Complete the user's request end-to-end across all required steps.";
-  const autoNote =
+  const attrs = ['mode="end_to_end"'];
+  if (stepsCap !== null) attrs.push(`max_steps="${stepsCap}"`);
+  if (maxRounds !== null) attrs.push(`max_rounds="${maxRounds}"`);
+  const modeNote =
     options?.autoContinue === false
-      ? "- Single-round mode is active; summarize remaining work honestly if anything is unfinished."
-      : `- Persistent multi-round mode is active (round ${round}/${roundsLabel}). If you finish a segment without emitting ${GOAL_COMPLETE_SENTINEL}, the host will automatically re-prompt you to audit and continue.`;
+      ? "- Bounded mode is active; summarize remaining work honestly if anything is unfinished."
+      : "- End-to-end autonomous mode is active: keep executing, testing, fixing, and verifying continuously in one uninterrupted flow until the objective is truly complete. Do NOT stop halfway for artificial rounds or routine check-ins.";
 
   return [
     "",
-    "<goal_execution_contract max_steps=\"" + stepsPerRound + "\" round=\"" + round + "\" max_rounds=\"" + roundsLabel + "\">",
+    `<goal_execution_contract ${attrs.join(" ")}>`,
     goalLine,
     "- The user invoked `/goal` explicitly requesting immediate autonomous end-to-end execution. Start executing with tools right away.",
-    "- Work autonomously end-to-end until the objective is completely implemented, verified, and free of regressions.",
+    "- Work continuously end-to-end until the objective is completely implemented, verified, and free of regressions.",
     "- NEVER pause to offer a numbered menu of choices or ask routine 'what should I do next?' questions when a sensible non-destructive action can be inferred from the conversation and repository context.",
     "- If the user passed a file, archive (`.zip`), path, or artifact under `/goal` without extra prose, inspect it immediately, infer the highest-value sensible action from the active project/PR context (e.g., reconcile/integrate updates, run tests, commit, or open/update a PR), and execute it end-to-end.",
     "- Write at most 2-3 files per step and confirm every write_file/edit_file succeeds before referencing or claiming files exist.",
     "- Never pause mid-task to ask for routine confirmation; use checkpoints and self-recover from errors.",
-    autoNote,
-    "- Stop immediately ONLY if the user cancels or if an irreversible/destructive action (e.g., deleting production data or force-pushing) genuinely requires explicit approval.",
+    modeNote,
+    "- Stop immediately ONLY if the user cancels/pauses or if an irreversible/destructive action (e.g., deleting production data or force-pushing) genuinely requires explicit approval.",
     `- Only conclude with ${GOAL_COMPLETE_SENTINEL} once actual tool verification passes; if the user explicitly asked to stop/cancel this goal, emit ${GOAL_CANCELLED_SENTINEL}.`,
     "- Disclose any remaining limits honestly.",
     "</goal_execution_contract>",
@@ -226,16 +224,19 @@ export function stripGoalSentinels(text: string): string {
 
 export function buildGoalContinuationPrompt(
   state: PersistedGoalState,
-  auditReason: string,
-  targetRound?: number
+  auditReason: string
 ): string {
-  const roundNum = targetRound ?? state.round;
-  const maxLabel = state.maxRounds === null ? "unlimited" : String(state.maxRounds);
   const recentFiles = state.touchedFiles.slice(-12);
+  const attrs = [
+    'mode="end_to_end"',
+    `total_steps="${state.totalSteps}"`,
+    `total_tools="${state.totalToolCalls}"`,
+    `verification="${state.lastVerificationStatus}"`,
+  ];
   const lines = [
-    `<goal_continuation_audit round="${roundNum}" max_rounds="${maxLabel}" total_steps="${state.totalSteps}" total_tools="${state.totalToolCalls}" verification="${state.lastVerificationStatus}">`,
+    `<goal_continuation ${attrs.join(" ")}>`,
     `OBJECTIVE: ${state.objective.slice(0, 800)}`,
-    `AUDIT: ${auditReason}`,
+    `STATUS: ${auditReason}`,
   ];
   if (recentFiles.length > 0) {
     lines.push(`TOUCHED FILES (${state.touchedFiles.length}): ${recentFiles.join(", ")}`);
@@ -245,11 +246,11 @@ export function buildGoalContinuationPrompt(
   }
   lines.push(
     "- Continue directly from current disk/tool state; do NOT restart finished work and do NOT repeat your previous summary or option list verbatim.",
-    "- Execute concrete tool calls now rather than pausing to ask routine next-step questions.",
+    "- Keep executing concrete tool calls end-to-end until every requirement is complete and verified.",
     "- Keep batches small (<=3 files/step) and confirm tool success.",
     `- Only emit ${GOAL_COMPLETE_SENTINEL} once the objective is truly complete and verified.`,
     `- If the user explicitly asked to stop or cancel, emit ${GOAL_CANCELLED_SENTINEL}.`,
-    "</goal_continuation_audit>"
+    "</goal_continuation>"
   );
   return lines.join("\n");
 }

@@ -93,6 +93,7 @@ interface RunAgentStepsInput {
   timelineContext?: import("@/lib/workflow/timeline-producer").TimelineProducerContext;
   usageContext?: import("@/lib/metrics/usage-producer").UsageProducerContext;
   instructionState?: import("@/lib/instructions/state").UnifiedInstructionState;
+  onStepComplete?: (info: { stepsDelta: number; toolsDelta: number }) => void;
 }
 
 export async function runAgentSteps(context: RunAgentStepsInput) {
@@ -213,6 +214,7 @@ export async function runAgentSteps(context: RunAgentStepsInput) {
     if (executeStepToolsResult.action === "return") return "return" as const;
     const { stepToolStartIdx } = executeStepToolsResult;
     turnProgress.toolCallsExecutedInRound += calls.length;
+    context.onStepComplete?.({ stepsDelta: 1, toolsDelta: calls.length });
 
     // Track serial single-tool streaks & adaptive effort signals across steps
     verifyToolStep({

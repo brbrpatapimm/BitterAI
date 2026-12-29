@@ -37,8 +37,9 @@ export function prepareToolStep({
     turnProgress.lastDraftSignature = stepDraftSig;
   }
 
-  // Strip any text emitted alongside tool invocations so intermediate steps never stack into duplicate replies
-  if (!calls.every((c) => c.name === "ask_user") && !preserveFinalWithPlanOnly) {
+  // Strip any text emitted alongside tool invocations so intermediate steps never stack into duplicate replies.
+  // Keep assistant prose when `ask_user` is invoked (even alongside another tool) or when delivering a substantive final reply with a valid `update_plan`.
+  if (!calls.some((c) => c.name === "ask_user") && !preserveFinalWithPlanOnly) {
     if (toolTurn.assistantText !== assistantTextBeforeStep) {
       toolTurn.assistantText = assistantTextBeforeStep;
       send("replace_text", { text: toolTurn.assistantText });

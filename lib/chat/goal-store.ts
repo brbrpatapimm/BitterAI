@@ -6,11 +6,8 @@ import path from "node:path";
 import { getBitterDataDir } from "@/lib/mcp-store";
 import { writeFileAtomicSync } from "@/lib/local-fs/atomic-write";
 import {
-  GOAL_DEFAULT_MAX_ROUNDS,
   GOAL_MAX_HISTORY_ROUNDS,
-  GOAL_MAX_STEPS,
   GOAL_MAX_TOUCHED_FILES,
-  GOAL_MAX_WALL_CLOCK_MS,
   GOAL_SCHEMA_VERSION,
   type GoalOptions,
   type GoalRoundRecord,
@@ -78,19 +75,17 @@ function normalizeLoadedGoal(parsed: Partial<PersistedGoalState>, conversationId
     status: parsed.status as GoalStatus,
     round: typeof parsed.round === "number" && parsed.round >= 1 ? Math.round(parsed.round) : 1,
     maxRounds:
-      parsed.maxRounds === null
-        ? null
-        : typeof parsed.maxRounds === "number" && parsed.maxRounds >= 1
-          ? Math.round(parsed.maxRounds)
-          : GOAL_DEFAULT_MAX_ROUNDS,
+      typeof parsed.maxRounds === "number" && parsed.maxRounds >= 1
+        ? Math.round(parsed.maxRounds)
+        : null,
     stepsPerRound:
       typeof parsed.stepsPerRound === "number" && parsed.stepsPerRound >= 1
         ? Math.round(parsed.stepsPerRound)
-        : GOAL_MAX_STEPS,
+        : null,
     roundWallClockMs:
       typeof parsed.roundWallClockMs === "number" && parsed.roundWallClockMs >= 1000
         ? Math.round(parsed.roundWallClockMs)
-        : GOAL_MAX_WALL_CLOCK_MS,
+        : null,
     autoContinue: typeof parsed.autoContinue === "boolean" ? parsed.autoContinue : true,
     totalSteps: typeof parsed.totalSteps === "number" ? Math.max(0, Math.round(parsed.totalSteps)) : 0,
     totalToolCalls:
@@ -206,32 +201,62 @@ export function recordGoalRound(params: {
   touchedFiles?: string[];
   checkpointId?: string | null;
   verificationStatus?: GoalVerificationStatus;
+  alreadySyncedSteps?: number;
+  alreadySyncedTools?: number;
   incrementRound?: boolean;
   baseDataDir?: string;
 }): PersistedGoalState {
+  const latestOnDisk = readGoalState(params.state.conversationId, params.baseDataDir);
+  const base = latestOnDisk && latestOnDisk.goalId === params.state.goalId ? latestOnDisk : params.state;
+  const preserveTerminal = base.status === "cancelled" || base.status === "completed";
+  const effectiveStatus = preserveTerminal ? base.status : params.nextStatus;
   const isTerminal =
-    params.nextStatus === "completed" ||
-    params.nextStatus === "cancelled" ||
-    params.nextStatus === "failed";
+    effectiveStatus === "completed" ||
+    effectiveStatus === "cancelled" ||
+    effectiveStatus === "failed";
+  const unsyncedSteps = Math.max(0, params.record.steps - Math.max(0, params.alreadySyncedSteps ?? 0));
+  const unsyncedTools = Math.max(0, params.record.toolCalls - Math.max(0, params.alreadySyncedTools ?? 0));
   const next: PersistedGoalState = {
-    ...params.state,
-    status: params.nextStatus,
-    round: params.incrementRound ? params.state.round + 1 : params.state.round,
-    totalSteps: params.state.totalSteps + Math.max(0, params.record.steps),
-    totalToolCalls: params.state.totalToolCalls + Math.max(0, params.record.toolCalls),
-    totalRoundsCompleted: params.state.totalRoundsCompleted + 1,
+    ...base,
+    status: effectiveStatus,
+    round: !preserveTerminal && params.incrementRound ? base.round + 1 : base.round,
+    totalSteps: base.totalSteps + unsyncedSteps,
+    totalToolCalls: base.totalToolCalls + unsyncedTools,
+    totalRoundsCompleted: base.totalRoundsCompleted + 1,
     lastProgressSummary: params.record.summary.slice(0, 600),
     lastVerificationStatus: params.verificationStatus ?? params.record.verificationStatus,
-    lastCheckpointId: params.checkpointId ?? params.state.lastCheckpointId,
-    lastContinuationReason: params.nextReason,
+    lastCheckpointId: params.checkpointId ?? base.lastCheckpointId,
+    lastContinuationReason: preserveTerminal ? base.lastContinuationReason : params.nextReason,
     lastOutcomeSignature: params.outcomeSignature,
     stallCount: params.nextStallCount,
     consecutiveLoopBreakers: params.nextLoopBreakerCount,
-    history: [...params.state.history, params.record].slice(-GOAL_MAX_HISTORY_ROUNDS),
+    history: [...base.history, params.record].slice(-GOAL_MAX_HISTORY_ROUNDS),
     touchedFiles: Array.from(
-      new Set([...params.state.touchedFiles, ...(params.touchedFiles ?? [])])
+      new Set([...base.touchedFiles, ...(params.touchedFiles ?? [])])
     ).slice(-GOAL_MAX_TOUCHED_FILES),
-    finishedAt: isTerminal ? new Date().toISOString() : null,
+    finishedAt: isTerminal ? base.finishedAt ?? new Date().toISOString() : null,
+  };
+  return saveGoalState(next, params.baseDataDir);
+}
+
+export function syncGoalLiveProgress(params: {
+  state: PersistedGoalState;
+  stepsDelta: number;
+  toolsDelta: number;
+  touchedFiles?: string[];
+  verificationStatus?: GoalVerificationStatus;
+  baseDataDir?: string;
+}): PersistedGoalState {
+  const latestOnDisk = readGoalState(params.state.conversationId, params.baseDataDir);
+  const base = latestOnDisk && latestOnDisk.goalId === params.state.goalId ? latestOnDisk : params.state;
+  const next: PersistedGoalState = {
+    ...base,
+    totalSteps: base.totalSteps + Math.max(0, params.stepsDelta),
+    totalToolCalls: base.totalToolCalls + Math.max(0, params.toolsDelta),
+    lastVerificationStatus: params.verificationStatus ?? base.lastVerificationStatus,
+    touchedFiles: Array.from(
+      new Set([...base.touchedFiles, ...(params.touchedFiles ?? [])])
+    ).slice(-GOAL_MAX_TOUCHED_FILES),
   };
   return saveGoalState(next, params.baseDataDir);
 }
@@ -267,12 +292,23 @@ export function resumeGoal(
   if (existing.status === "completed" || existing.status === "cancelled") {
     return existing;
   }
+  const hasExplicitOverride = Boolean(
+    optionsOverride && Object.values(optionsOverride).some((v) => v !== undefined)
+  );
+  const isLegacyDefaultCaps =
+    !hasExplicitOverride &&
+    existing.maxRounds === 12 &&
+    existing.stepsPerRound === 24 &&
+    existing.roundWallClockMs === 20 * 60_000;
+
   const bumpedMaxRounds =
     optionsOverride?.maxRounds !== undefined
       ? optionsOverride.maxRounds
-      : existing.status === "max_rounds_reached" && existing.maxRounds !== null
-        ? existing.maxRounds + GOAL_DEFAULT_MAX_ROUNDS
-        : existing.maxRounds;
+      : isLegacyDefaultCaps
+        ? null
+        : existing.status === "max_rounds_reached" && existing.maxRounds !== null
+          ? existing.maxRounds + 12
+          : existing.maxRounds;
 
   return saveGoalState(
     {
@@ -280,8 +316,18 @@ export function resumeGoal(
       status: "active",
       round: existing.totalRoundsCompleted >= existing.round ? existing.round + 1 : existing.round,
       maxRounds: bumpedMaxRounds,
-      stepsPerRound: optionsOverride?.stepsPerRound ?? existing.stepsPerRound,
-      roundWallClockMs: optionsOverride?.roundWallClockMs ?? existing.roundWallClockMs,
+      stepsPerRound:
+        optionsOverride?.stepsPerRound !== undefined
+          ? optionsOverride.stepsPerRound
+          : isLegacyDefaultCaps
+            ? null
+            : existing.stepsPerRound,
+      roundWallClockMs:
+        optionsOverride?.roundWallClockMs !== undefined
+          ? optionsOverride.roundWallClockMs
+          : isLegacyDefaultCaps
+            ? null
+            : existing.roundWallClockMs,
       autoContinue: optionsOverride?.autoContinue ?? true,
       stallCount: 0,
       consecutiveLoopBreakers: 0,

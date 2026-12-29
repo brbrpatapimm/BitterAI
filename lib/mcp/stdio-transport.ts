@@ -1,4 +1,6 @@
 import "server-only";
+import fs from "node:fs";
+import path from "node:path";
 import { spawn, type ChildProcess } from "child_process";
 import type { McpServerConfig } from "@/lib/mcp-store";
 import { stdioSessions } from "./state";
@@ -22,10 +24,60 @@ function terminateProcessTree(pid: number | undefined): void {
   }
 }
 
-function quoteWindowsArg(arg: string): string {
-  if (!arg) return '""';
-  if (!/[\s"&|<>^()]/.test(arg)) return arg;
-  return `"${arg.replace(/"/g, '\\"')}"`;
+function assertSafeStdioToken(token: string, label: string): void {
+  if (/[\r\n\0]/.test(token)) {
+    throw new Error(`Unsafe control character in MCP stdio ${label}`);
+  }
+}
+
+function resolveWindowsExecutableOnPath(command: string, env: NodeJS.ProcessEnv): string | null {
+  const trimmed = command.trim();
+  if (!trimmed) return null;
+  const hasSep = /[\\/]/.test(trimmed);
+  if (hasSep) {
+    if (/\.exe$/i.test(trimmed)) return trimmed;
+    const withExe = `${trimmed}.exe`;
+    return fs.existsSync(withExe) ? withExe : null;
+  }
+  const pathDirs = (env.PATH || env.Path || "").split(";").filter(Boolean);
+  const candidates = /\.exe$/i.test(trimmed) ? [trimmed] : [`${trimmed}.exe`];
+  for (const dir of pathDirs) {
+    for (const cand of candidates) {
+      const full = path.join(dir.replace(/^"+|"+$/g, ""), cand);
+      try {
+        if (fs.existsSync(full) && fs.statSync(full).isFile()) return full;
+      } catch {
+        // Skip unreadable PATH entry
+      }
+    }
+  }
+  return null;
+}
+
+/**
+ * Escapes the executable/shim command token for `cmd.exe /d /s /c` using caret-escaping
+ * (never wrapping in `^"..."^"`, which breaks `%~dp0` and spaces in `.cmd` paths).
+ */
+export function escapeWindowsCmdCommand(command: string): string {
+  assertSafeStdioToken(command, "command");
+  return command.replace(/([()%!^"<>&|;, ])/g, "^$1");
+}
+
+/**
+ * Escapes an argument safely for Windows `cmd.exe /d /s /c` `.cmd`/`.bat` shims (cross-spawn pattern),
+ * double-escaping `cmd.exe` metacharacters so `%*` re-parsing cannot execute injected commands or expand `%ENV%`.
+ */
+export function escapeWindowsCmdArg(arg: string, doubleEscapeMetaChars = true): string {
+  assertSafeStdioToken(arg, "argument");
+  const escapedForCrt = arg
+    .replace(/(\\*)"/g, '$1$1\\"')
+    .replace(/(\\+)$/, "$1$1");
+  let wrapped = `"${escapedForCrt}"`;
+  wrapped = wrapped.replace(/[()%!^"<>&|]/g, "^$&");
+  if (doubleEscapeMetaChars) {
+    wrapped = wrapped.replace(/[()%!^"<>&|]/g, "^$&");
+  }
+  return wrapped;
 }
 
 function buildStdioFingerprint(server: McpServerConfig): string {
@@ -35,16 +87,32 @@ function buildStdioFingerprint(server: McpServerConfig): string {
 
 function spawnStdioChild(server: McpServerConfig, command: string): ChildProcess {
   const args = server.args ?? [];
+  assertSafeStdioToken(command, "command");
+  for (const a of args) assertSafeStdioToken(a, "argument");
+
   const isWin = process.platform === "win32";
   const safeCwd = isWin ? process.cwd().replace(/^\\\\\?\\/, "") : process.cwd();
   const env = { ...process.env, ...(server.env ?? {}) };
 
-  if (isWin && /\.exe$/i.test(command)) {
-    return spawn(command, args, { cwd: safeCwd, stdio: ["pipe", "pipe", "pipe"], shell: false, windowsHide: true, env });
-  }
   if (isWin) {
-    return spawn(quoteWindowsArg(command), args.map(quoteWindowsArg), {
-      cwd: safeCwd, stdio: ["pipe", "pipe", "pipe"], shell: true, windowsHide: true, env,
+    const resolvedExe = resolveWindowsExecutableOnPath(command, env);
+    if (resolvedExe) {
+      return spawn(resolvedExe, args, {
+        cwd: safeCwd, stdio: ["pipe", "pipe", "pipe"], shell: false, windowsHide: true, env,
+      });
+    }
+    const comspec = env.ComSpec || "cmd.exe";
+    const escapedCmd = [
+      escapeWindowsCmdCommand(command),
+      ...args.map((a) => escapeWindowsCmdArg(a, true)),
+    ].join(" ");
+    return spawn(comspec, ["/d", "/s", "/c", `"${escapedCmd}"`], {
+      cwd: safeCwd,
+      stdio: ["pipe", "pipe", "pipe"],
+      shell: false,
+      windowsVerbatimArguments: true,
+      windowsHide: true,
+      env,
     });
   }
   return spawn(command, args, { cwd: safeCwd, stdio: ["pipe", "pipe", "pipe"], shell: false, env });

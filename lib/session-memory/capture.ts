@@ -128,24 +128,40 @@ function isSafeCandidate(text: string, knownSecrets?: string[]): boolean {
   return true;
 }
 
+const CORE_VERIFICATION_CMD_RE =
+  /\b(?:(?:npm|pnpm|yarn|bun)\s+(?:run\s+)?[a-z0-9:_-]+(?:\s+[^\r\n;&|}]+)?|npx\s+(?:vitest|jest|tsc|eslint|playwright|mocha|tsx)\b[^\r\n;&|}]*|node\s+--test\b[^\r\n;&|}]*|pytest\b[^\r\n;&|}]*|python(?:3)?\s+-m\s+(?:pytest|unittest)\b[^\r\n;&|}]*|cargo\s+(?:test|check|clippy|build)\b[^\r\n;&|}]*|go\s+(?:test|vet|build)\b[^\r\n;&|}]*|(?:mvn|gradle|gradlew)\s+[a-z0-9:_-]+[^\r\n;&|}]*)/i;
+
 function summarizeVerificationCommand(raw: string): string {
-  // Strip PowerShell directory/variable setup preambles and exit-code guards so
-  // verified_tool facts stay compact, readable, and focused on the test/build command.
+  // Strip PowerShell directory/variable setup preambles, try/catch/if wrappers, and exit-code guards
+  // so verified_tool facts stay compact, readable, and focused on the test/build command.
   const withoutSetup = raw
     .split(/\r?\n|;\s*/)
     .map((line) => line.trim())
     .filter(
       (line) =>
         line &&
+        line !== "{" &&
+        line !== "}" &&
+        !/^}?\s*(?:try|catch|finally)\b/i.test(line) &&
         !/^\$[a-z_][a-z0-9_]*\s*=/i.test(line) &&
-        !/^(?:set-location|cd|push-location)\b/i.test(line) &&
-        !/^if\s*\(\s*\$LASTEXITCODE/i.test(line)
+        !/^(?:set-location|cd|push-location|pop-location)\b/i.test(line) &&
+        !/^if\s*\(\s*\$LASTEXITCODE/i.test(line) &&
+        !/^(?:throw|write-error|exit\s+\d+)\b/i.test(line)
     )
     .join("; ");
-  const cleaned = (withoutSetup || raw)
+  let cleaned = (withoutSetup || raw)
     .replace(/;\s*if\s*\(\s*\$LASTEXITCODE[^)]*\)\s*\{[^}]*\}/gi, "")
     .replace(/\s+/g, " ")
     .trim();
+  if (
+    /^(?:try|if|for|foreach|while)\b|^\$|@['"]|\}\s*(?:catch|finally)\b/i.test(cleaned) ||
+    cleaned.length > 140
+  ) {
+    const coreMatch = CORE_VERIFICATION_CMD_RE.exec(raw);
+    if (coreMatch?.[0]) {
+      cleaned = coreMatch[0].replace(/\s+/g, " ").trim();
+    }
+  }
   const maxLen = 140;
   if (cleaned.length <= maxLen) return cleaned;
   const cut = cleaned.slice(0, maxLen);

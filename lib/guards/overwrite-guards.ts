@@ -69,11 +69,21 @@ export function validateFullFileRewriteGuard(options: {
  * infinite wipe -> rewrite loops.
  */
 export function isSubstantiveReplyWithPlanOnly(
-  calls: Array<{ name: string }>,
+  calls: Array<{ name: string; arguments?: string }>,
   visibleText: string
 ): boolean {
   if (calls.length === 0) return false;
   if (!calls.every((c) => c.name === "update_plan")) return false;
+  const hasValidStepsArg = calls.some((c) => {
+    if (typeof c.arguments !== "string") return true;
+    try {
+      const parsed = JSON.parse(c.arguments) as { steps?: unknown };
+      return Array.isArray(parsed?.steps) && parsed.steps.length > 0;
+    } catch {
+      return false;
+    }
+  });
+  if (!hasValidStepsArg) return false;
   return visibleText.trim().length >= 80;
 }
 

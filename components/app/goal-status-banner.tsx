@@ -4,7 +4,6 @@ import * as React from "react";
 import { AnimatePresence, motion } from "motion/react";
 import {
   CheckCircle2,
-  ChevronDown,
   Pause,
   Play,
   ShieldAlert,
@@ -15,12 +14,6 @@ import {
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuTrigger,
-} from "@/components/ui/dropdown-menu";
 import { springs } from "@/lib/motion";
 import {
   type GoalStatus,
@@ -62,7 +55,7 @@ const STATUS_META: Record<
     badgeClass: "border-rose-500/30 text-rose-600 dark:text-rose-400",
   },
   max_rounds_reached: {
-    label: "Max rounds",
+    label: "Limit reached",
     dotClass: "bg-amber-500",
     badgeClass: "border-amber-500/30 text-amber-600 dark:text-amber-400",
   },
@@ -75,15 +68,7 @@ export interface GoalStatusBannerProps {
   onResume: () => void;
   onCancel: () => void;
   onDismiss: () => void;
-  onUpdateMaxRounds?: (maxRounds: number | null) => void;
 }
-
-const ROUND_LIMIT_OPTIONS: Array<{ label: string; value: number | null }> = [
-  { label: "6 rounds", value: 6 },
-  { label: "12 rounds", value: 12 },
-  { label: "24 rounds", value: 24 },
-  { label: "Unlimited (∞)", value: null },
-];
 
 export const GoalStatusBanner = React.memo(function GoalStatusBanner({
   goal,
@@ -92,7 +77,6 @@ export const GoalStatusBanner = React.memo(function GoalStatusBanner({
   onResume,
   onCancel,
   onDismiss,
-  onUpdateMaxRounds,
 }: GoalStatusBannerProps) {
   const show = Boolean(goal);
   const meta = goal ? STATUS_META[goal.status] : STATUS_META.active;
@@ -137,46 +121,12 @@ export const GoalStatusBanner = React.memo(function GoalStatusBanner({
                   <span className="font-mono text-[11px] font-medium text-foreground">
                     /goal
                   </span>
-                  {!isTerminal && onUpdateMaxRounds ? (
-                    <DropdownMenu>
-                      <DropdownMenuTrigger asChild>
-                        <button
-                          type="button"
-                          title="Adjust autonomous execution limit"
-                          className="inline-flex items-center gap-0.5 rounded transition-opacity hover:opacity-85 focus-visible:outline-none"
-                        >
-                          <Badge
-                            variant="outline"
-                            className={cn("h-4 gap-0.5 px-1.5 font-mono text-[9.5px]", meta.badgeClass)}
-                          >
-                            <span>{meta.label}</span>
-                            <ChevronDown className="size-2.5 opacity-70" />
-                          </Badge>
-                        </button>
-                      </DropdownMenuTrigger>
-                      <DropdownMenuContent align="start" side="top" className="w-36">
-                        {ROUND_LIMIT_OPTIONS.map((opt) => (
-                          <DropdownMenuItem
-                            key={String(opt.value)}
-                            onSelect={() => onUpdateMaxRounds(opt.value)}
-                            className={cn(
-                              "text-xs",
-                              goal.maxRounds === opt.value && "font-medium text-foreground"
-                            )}
-                          >
-                            {opt.label}
-                          </DropdownMenuItem>
-                        ))}
-                      </DropdownMenuContent>
-                    </DropdownMenu>
-                  ) : (
-                    <Badge
-                      variant="outline"
-                      className={cn("h-4 px-1.5 font-mono text-[9.5px]", meta.badgeClass)}
-                    >
-                      {meta.label}
-                    </Badge>
-                  )}
+                  <Badge
+                    variant="outline"
+                    className={cn("h-4 px-1.5 font-mono text-[9.5px]", meta.badgeClass)}
+                  >
+                    {meta.label}
+                  </Badge>
                   <span className="font-mono text-[10px] tabular-nums text-muted-foreground">
                     · {goal.totalSteps} step{goal.totalSteps === 1 ? "" : "s"} · {goal.totalToolCalls} tool{goal.totalToolCalls === 1 ? "" : "s"}
                   </span>
