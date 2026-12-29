@@ -1,7 +1,9 @@
 "use client";
 
-import { Loader2, PanelLeft, PanelRight, RotateCcw, Search, Settings } from "lucide-react";
+import { Globe, Loader2, PanelLeft, PanelRight, RotateCcw, Search, Settings } from "lucide-react";
 import { motion } from "motion/react";
+import { BrowserBrandLogo } from "@/components/app/virtual-browser/browser-logos";
+import type { VirtualBrowserBadgeState } from "@/components/app/virtual-browser/types";
 import { DesktopWindowControls } from "@/components/desktop-window-controls";
 import { Logo } from "@/components/logo";
 import { ThemeToggle } from "@/components/theme-toggle";
@@ -16,9 +18,12 @@ interface WorkspaceTitlebarProps {
   applyingUpdate: boolean;
   settingsOpen: boolean;
   editorOpen: boolean;
+  browserOpen?: boolean;
+  browserBadge?: VirtualBrowserBadgeState;
   hasPendingProposals: boolean;
   onToggleSidebar: () => void;
   onOpenSearch: () => void;
+  onToggleBrowser?: () => void;
   onToggleEditor: () => void;
   onToggleSettings: () => void;
   onRestartToUpdate: () => void;
@@ -30,9 +35,12 @@ export function WorkspaceTitlebar({
   applyingUpdate,
   settingsOpen,
   editorOpen,
+  browserOpen,
+  browserBadge,
   hasPendingProposals,
   onToggleSidebar,
   onOpenSearch,
+  onToggleBrowser,
   onToggleEditor,
   onToggleSettings,
   onRestartToUpdate,
@@ -111,6 +119,30 @@ export function WorkspaceTitlebar({
             </span>
           )}
         </motion.button>
+
+        {onToggleBrowser && (
+          <Button
+            type="button"
+            variant={browserOpen ? "secondary" : "ghost"}
+            size="sm"
+            onClick={onToggleBrowser}
+            title={
+              browserBadge?.connected && browserBadge.browserName
+                ? `Virtual Browser (${browserBadge.browserName})`
+                : "Virtual Browser"
+            }
+            className="h-7 gap-1.5 px-2.5 text-xs"
+          >
+            {browserBadge?.connected && browserBadge.browserId ? (
+              <BrowserBrandLogo browserId={browserBadge.browserId} size={13} className="shrink-0" />
+            ) : (
+              <Globe className="size-3.5 stroke-[1.6]" />
+            )}
+            <span className="max-w-[84px] truncate">
+              {browserBadge?.connected && browserBadge.browserName ? browserBadge.browserName : "Browser"}
+            </span>
+          </Button>
+        )}
 
         <Button
           type="button"

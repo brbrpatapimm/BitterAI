@@ -165,6 +165,7 @@ export function WorkspaceShell({
   return (
     <div className="flex h-screen flex-col overflow-hidden bg-[var(--shell)] text-foreground">
       <ShellTitlebar
+        isDesktop={desktop.isDesktop}
         updater={updater}
         workspace={workspace}
         presentation={presentation}
@@ -182,11 +183,15 @@ export function WorkspaceShell({
         settingsOpen={presentation.settingsOpen}
         showSidebar={presentation.showSidebar}
         showEditor={presentation.showEditor}
-        wideEditor={
-          presentation.rightTab === "files" ||
-          presentation.rightTab === "diff" ||
-          presentation.rightTab === "terminal" ||
-          presentation.rightTab === "preview"
+        editorSizeMode={
+          presentation.rightTab === "browser"
+            ? "browser"
+            : presentation.rightTab === "files" ||
+                presentation.rightTab === "diff" ||
+                presentation.rightTab === "terminal" ||
+                presentation.rightTab === "preview"
+              ? "wide"
+              : "compact"
         }
         sidebar={
           <ShellSidebar

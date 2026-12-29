@@ -43,3 +43,20 @@ export {
   enableBrowserBackgroundControl,
   getCompactLiveBrowserContext,
 } from "@/lib/browser/launcher";
+export {
+  detectInstalledBrowsers,
+  getBrowserSkin,
+  ISOLATED_CDP_PORT,
+  SUPPORTED_BROWSER_IDS,
+  type BrowserId,
+  type BrowserSkin,
+  type InstalledBrowserInfo,
+} from "@/lib/browser/browser-catalog";
+export {
+  getActiveBrowserCdpPort,
+  isManualControlPaused,
+  reportAiBrowserActivity,
+  type AiBrowserActivity,
+  type AiCursorStatus,
+  type VirtualBrowserSnapshot,
+} from "@/lib/browser/live-mirror-state";

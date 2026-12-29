@@ -12,6 +12,7 @@ export const RIGHT_PANEL_VIEWS: ReadonlyArray<{
   { id: "diff", label: "Review" },
   { id: "files", label: "Files" },
   { id: "terminal", label: "Terminal" },
+  { id: "browser", label: "Browser" },
   { id: "docs", label: "Docs" },
   { id: "scratchpad", label: "Docs" },
   { id: "preview", label: "Preview" },

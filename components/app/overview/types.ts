@@ -152,6 +152,7 @@ export interface OverviewPanelProps {
   onOpenFiles?: () => void;
   onOpenDiff?: () => void;
   onOpenTerminal?: () => void;
+  onOpenBrowser?: () => void;
   onOpenPreview?: () => void;
   onOpenDocs?: (options?: { subTab?: DocsSubTab; docId?: string | null }) => void;
   onStopStreaming?: () => void;

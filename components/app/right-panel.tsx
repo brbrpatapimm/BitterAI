@@ -38,6 +38,14 @@ const RightPanelDiffTab = dynamic(
   { ssr: false, loading: () => <Skeleton className="h-full w-full rounded-none" /> }
 );
 
+const VirtualBrowserPanel = dynamic(
+  () =>
+    import("@/components/app/virtual-browser/virtual-browser-panel").then(
+      (mod) => mod.VirtualBrowserPanel
+    ),
+  { ssr: false, loading: () => <Skeleton className="h-full w-full rounded-none" /> }
+);
+
 export type { PendingProposalItem, RightTab };
 
 const MAX_UNSAVED_DRAFTS = 40;
@@ -116,6 +124,7 @@ function RightPanelTabContent(params: {
           onOpenFiles={() => props.onTabChange("files")}
           onOpenDiff={() => props.onTabChange("diff")}
           onOpenTerminal={() => props.onTabChange("terminal")}
+          onOpenBrowser={() => props.onTabChange("browser")}
           onOpenPreview={() => props.onTabChange("preview")}
           onOpenDocs={params.onOpenDocs}
           onStopStreaming={props.onStopStreaming}
@@ -166,6 +175,12 @@ function RightPanelTabContent(params: {
             terminalMode={props.terminalMode}
             localCwd={props.localCwd}
           />
+        </div>
+      );
+    case "browser":
+      return (
+        <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
+          <VirtualBrowserPanel isDesktop={props.isDesktop} />
         </div>
       );
     case "preview":

@@ -39,7 +39,7 @@ interface ExecuteStepToolsInput {
   planTrigger: PreparedChatTurn["planTrigger"];
   isPlanMode: PreparedChatTurn["isPlanMode"];
   preExecutedWebSearch: Map<string, { query: string; results: import("@/lib/web-tools").WebSearchResult[]; error?: string | undefined; }>;
-  preExecutedScrapeUrl: Map<string, { url: string; title?: string | undefined; content?: string | undefined; links?: { text: string; href: string; }[] | undefined; metadata?: Record<string, string> | undefined; structuredData?: Record<string, unknown>[] | undefined; headings?: string[] | undefined; tables?: string[] | undefined; renderedVia?: "direct" | "jina-reader" | "live-browser-cdp" | "social-api" | "pdf-extract" | undefined; error?: string | undefined; }>;
+  preExecutedScrapeUrl: Map<string, import("@/lib/web/scrape").ScrapeWebUrlResult>;
   attachments: PreparedChatTurn["attachments"];
   effectivePreset: PreparedChatTurn["effectivePreset"];
   liveIds: PreparedChatTurn["liveIds"];

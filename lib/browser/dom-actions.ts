@@ -1,8 +1,13 @@
 import "server-only";
 
+import {
+  getActiveBrowserCdpPort,
+  isManualControlPaused,
+  reportAiBrowserActivity,
+} from "./live-mirror-state";
 import { listCdpPageTabs, pickBestTab, sleep } from "./pool";
 import { CdpSession } from "./session";
-import { DEFAULT_CDP_PORT, type CdpActionResult } from "./types";
+import { type CdpActionResult } from "./types";
 
 export const CDP_INTERACTIVE_SELECTOR = [
   "a",
@@ -142,16 +147,24 @@ export async function cdpClickText(
   tabMatch?: string,
   selector?: string,
   button: "left" | "right" | "double" = "left",
-  port = DEFAULT_CDP_PORT
+  port = getActiveBrowserCdpPort()
 ): Promise<CdpActionResult> {
+  if (isManualControlPaused()) {
+    return {
+      ok: false,
+      method: "cdp_background_click",
+      error: "Virtual Browser is under manual user control. Click Resume AI before continuing browser automation.",
+    };
+  }
   const tabs = await listCdpPageTabs(port);
   const tab = pickBestTab(tabs, tabMatch);
   if (!tab?.webSocketDebuggerUrl) {
-    return { ok: false, method: "cdp_click_text", error: "No active browser tab found on CDP port 9222." };
+    return { ok: false, method: "cdp_click_text", error: `No active browser tab found on CDP port ${port}.` };
   }
 
   const session = await CdpSession.acquire(tab.webSocketDebuggerUrl);
   try {
+    reportAiBrowserActivity({ status: "Analyzing", targetLabel: targetText || selector });
     const found = await findAndScrollTargetInSession(session, { elementName: targetText, selector });
     if (!found?.found || found.x === undefined || found.y === undefined) {
       return {
@@ -163,6 +176,12 @@ export async function cdpClickText(
       };
     }
 
+    reportAiBrowserActivity({
+      status: "Clicking",
+      x: found.x,
+      y: found.y,
+      targetLabel: found.matchedText,
+    });
     await sleep(40);
     await session.dispatchMouseClick(found.x, found.y, button);
     await sleep(220);
@@ -170,6 +189,7 @@ export async function cdpClickText(
     const after = await session.evalJson<{ href: string; title: string }>(
       `({ href: location.href, title: document.title })`
     );
+    reportAiBrowserActivity({ status: "Verified", x: found.x, y: found.y, targetLabel: found.matchedText });
 
     return {
       ok: true,
@@ -203,8 +223,15 @@ function serializeEvalData(value: unknown): unknown {
 export async function cdpEvalJs(
   script: string,
   tabMatch?: string,
-  port = DEFAULT_CDP_PORT
+  port = getActiveBrowserCdpPort()
 ): Promise<CdpActionResult> {
+  if (isManualControlPaused()) {
+    return {
+      ok: false,
+      method: "cdp_eval_js",
+      error: "Virtual Browser is under manual user control. Click Resume AI before continuing browser automation.",
+    };
+  }
   const trimmed = (script || "").trim();
   if (!trimmed) {
     return { ok: false, method: "cdp_eval_js", error: "script is required for eval_js." };
@@ -212,8 +239,9 @@ export async function cdpEvalJs(
   const tabs = await listCdpPageTabs(port);
   const tab = pickBestTab(tabs, tabMatch);
   if (!tab?.webSocketDebuggerUrl) {
-    return { ok: false, method: "cdp_eval_js", error: "No active browser tab found on CDP port 9222." };
+    return { ok: false, method: "cdp_eval_js", error: `No active browser tab found on CDP port ${port}.` };
   }
+  reportAiBrowserActivity({ status: "Controlling", targetLabel: tab.title });
 
   const session = await CdpSession.acquire(tab.webSocketDebuggerUrl);
   try {

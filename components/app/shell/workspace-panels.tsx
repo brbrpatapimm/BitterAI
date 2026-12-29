@@ -17,11 +17,14 @@ const EDITOR_SPRING_SNAP = {
 
 const EDITOR_CLOSE_DURATION_MS = 165;
 
+export type EditorPanelSizeMode = "compact" | "wide" | "browser";
+
 interface WorkspacePanelsProps {
   settingsOpen: boolean;
   showSidebar: boolean;
   showEditor: boolean;
   wideEditor?: boolean;
+  editorSizeMode?: EditorPanelSizeMode;
   sidebar: ReactNode;
   main: ReactNode;
   editor: ReactNode;
@@ -32,10 +35,12 @@ export function WorkspacePanels({
   showSidebar,
   showEditor,
   wideEditor = false,
+  editorSizeMode,
   sidebar,
   main,
   editor,
 }: WorkspacePanelsProps) {
+  const effectiveMode: EditorPanelSizeMode = editorSizeMode ?? (wideEditor ? "wide" : "compact");
   const [mountEditor, setMountEditor] = React.useState(showEditor);
   const [closingEditor, setClosingEditor] = React.useState(false);
   const editorPanelRef = React.useRef<ImperativePanelHandle | null>(null);
@@ -55,22 +60,53 @@ export function WorkspacePanels({
     return () => window.clearTimeout(timer);
   }, [showEditor, mountEditor]);
 
-  // Give Files / Diff / Terminal / Preview comfortable room, while keeping Overview sleek
+  const prevModeRef = React.useRef<EditorPanelSizeMode>(effectiveMode);
+  const prevMountedRef = React.useRef<boolean>(mountEditor);
+
+  // Antigravity-style auto-expand on tab mode transitions without clobbering manual drag-resize on sidebar toggles
   React.useEffect(() => {
-    if (!mountEditor || closingEditor) return;
-    const panel = editorPanelRef.current;
-    if (!panel) return;
-    try {
-      const current = panel.getSize();
-      if (wideEditor && current < 42) {
-        panel.resize(46);
-      } else if (!wideEditor && current > 24) {
-        panel.resize(22);
-      }
-    } catch {
-      // Panel layout may not be registered yet on initial mount
+    if (!mountEditor || closingEditor) {
+      prevMountedRef.current = false;
+      return;
     }
-  }, [wideEditor, mountEditor, closingEditor]);
+    const modeChanged = prevModeRef.current !== effectiveMode;
+    const justMounted = !prevMountedRef.current;
+    prevModeRef.current = effectiveMode;
+    prevMountedRef.current = true;
+    if (!modeChanged && !justMounted) return;
+
+    const applyResize = () => {
+      const panel = editorPanelRef.current;
+      if (!panel) return false;
+      try {
+        const current = panel.getSize();
+        if (effectiveMode === "browser" && current < 58) {
+          panel.resize(showSidebar ? 60 : 66);
+        } else if (effectiveMode === "wide" && (current < 42 || current > 56)) {
+          panel.resize(46);
+        } else if (effectiveMode === "compact" && current > 24) {
+          panel.resize(22);
+        }
+        return true;
+      } catch {
+        return false;
+      }
+    };
+
+    if (!applyResize()) {
+      const raf = window.requestAnimationFrame(() => {
+        applyResize();
+      });
+      return () => window.cancelAnimationFrame(raf);
+    }
+  }, [effectiveMode, mountEditor, closingEditor, showSidebar]);
+
+  const sidebarBudget = showSidebar ? 19 : 0;
+  const defaultEditorSize =
+    effectiveMode === "browser" ? (showSidebar ? 60 : 66) : effectiveMode === "wide" ? 46 : 22;
+  const defaultMainSize = mountEditor
+    ? Math.max(20, 100 - sidebarBudget - defaultEditorSize)
+    : 100 - sidebarBudget;
 
   return (
     <div
@@ -107,8 +143,8 @@ export function WorkspacePanels({
         <ResizablePanel
           id="bitter-panel-main"
           order={2}
-          defaultSize={mountEditor ? (wideEditor ? 45 : 59) : 81}
-          minSize={28}
+          defaultSize={defaultMainSize}
+          minSize={20}
           className="h-full min-h-0 overflow-hidden"
         >
           {main}
@@ -124,9 +160,9 @@ export function WorkspacePanels({
               ref={editorPanelRef}
               id="bitter-panel-editor"
               order={3}
-              defaultSize={wideEditor ? 46 : 22}
+              defaultSize={defaultEditorSize}
               minSize={17}
-              maxSize={62}
+              maxSize={74}
               data-floating-card="true"
               className="h-full min-h-0 overflow-hidden"
             >

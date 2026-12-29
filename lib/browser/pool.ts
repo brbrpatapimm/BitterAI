@@ -9,14 +9,34 @@ import {
 
 export const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
+const UNSAFE_NAV_SCHEME_RE = /^(?:file|javascript|data|vbscript|chrome|edge|brave|devtools|view-source):/i;
+
 export function normalizeHttpUrl(raw: string): string {
   const trimmed = raw.trim();
-  if (!trimmed) return "";
-  if (/^https?:\/\//i.test(trimmed)) return trimmed;
-  if (/^[a-zA-Z0-9-]+\.[a-zA-Z]{2,}/.test(trimmed)) {
-    return `https://${trimmed}`;
+  if (!trimmed || UNSAFE_NAV_SCHEME_RE.test(trimmed)) return "";
+  if (/^https?:\/\//i.test(trimmed)) {
+    try {
+      const parsed = new URL(trimmed);
+      return parsed.protocol === "http:" || parsed.protocol === "https:" ? parsed.toString() : "";
+    } catch {
+      return "";
+    }
   }
-  return trimmed;
+  if (/^(localhost|127\.0\.0\.1)(:\d+)?(?:[/?#].*)?$/i.test(trimmed)) {
+    try {
+      return new URL(`http://${trimmed}`).toString();
+    } catch {
+      return "";
+    }
+  }
+  if (/^[a-zA-Z0-9-]+\.[a-zA-Z]{2,}/.test(trimmed)) {
+    try {
+      return new URL(`https://${trimmed}`).toString();
+    } catch {
+      return "";
+    }
+  }
+  return "";
 }
 
 export async function fetchJsonWithTimeout<T>(

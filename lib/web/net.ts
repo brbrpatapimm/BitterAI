@@ -1,4 +1,5 @@
 import "server-only";
+import dns from "node:dns/promises";
 import { BROWSER_UA } from "./types";
 
 export function decodeHtmlEntities(input: string): string {
@@ -35,18 +36,22 @@ function isPrivateIpv4Octets(a: number, b: number): boolean {
   return false;
 }
 
-function extractIpv4FromMappedIpv6(host: string): [number, number, number, number] | null {
-  if (!host.startsWith("::ffff:")) return null;
-  const tail = host.slice("::ffff:".length);
-  const dotted = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(tail);
-  if (dotted) {
-    return [Number(dotted[1]), Number(dotted[2]), Number(dotted[3]), Number(dotted[4])];
-  }
-  const hexPair = /^([0-9a-f]{1,4}):([0-9a-f]{1,4})$/.exec(tail);
-  if (hexPair) {
-    const hi = Number.parseInt(hexPair[1], 16);
-    const lo = Number.parseInt(hexPair[2], 16);
-    return [(hi >> 8) & 0xff, hi & 0xff, (lo >> 8) & 0xff, lo & 0xff];
+function extractIpv4FromEmbeddedIpv6(host: string): [number, number, number, number] | null {
+  const prefixes = ["::ffff:0:", "::ffff:", "64:ff9b::", "::"];
+  for (const prefix of prefixes) {
+    if (!host.startsWith(prefix)) continue;
+    const tail = host.slice(prefix.length);
+    if (!tail || tail === "1") continue;
+    const dotted = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(tail);
+    if (dotted) {
+      return [Number(dotted[1]), Number(dotted[2]), Number(dotted[3]), Number(dotted[4])];
+    }
+    const hexPair = /^([0-9a-f]{1,4}):([0-9a-f]{1,4})$/.exec(tail);
+    if (hexPair) {
+      const hi = Number.parseInt(hexPair[1], 16);
+      const lo = Number.parseInt(hexPair[2], 16);
+      return [(hi >> 8) & 0xff, hi & 0xff, (lo >> 8) & 0xff, lo & 0xff];
+    }
   }
   return null;
 }
@@ -69,8 +74,8 @@ function isBlockedSpecialHost(host: string): boolean {
 }
 
 function isBlockedIpv6Host(host: string): boolean {
-  const mapped = extractIpv4FromMappedIpv6(host);
-  if (mapped && isPrivateIpv4Octets(mapped[0], mapped[1])) {
+  const embedded = extractIpv4FromEmbeddedIpv6(host);
+  if (embedded && isPrivateIpv4Octets(embedded[0], embedded[1])) {
     return true;
   }
   return (
@@ -84,7 +89,11 @@ function isBlockedIpv6Host(host: string): boolean {
  * Blocks SSRF attempts against loopback, private LAN, link-local, or cloud metadata hosts.
  */
 export function isBlockedPrivateHost(rawHostname: string): boolean {
-  const host = rawHostname.trim().toLowerCase().replace(/^\[|\]$/g, "");
+  const host = rawHostname
+    .trim()
+    .toLowerCase()
+    .replace(/^\[|\]$/g, "")
+    .replace(/\.+$/, "");
   if (!host || isBlockedSpecialHost(host)) return true;
 
   const ipv4 = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(host);
@@ -97,6 +106,32 @@ export function isBlockedPrivateHost(rawHostname: string): boolean {
   }
 
   return false;
+}
+
+/**
+ * Resolves a hostname via DNS and verifies every returned IP address is public.
+ * Prevents DNS-rebinding or nip.io/localtest.me SSRF against loopback/private networks.
+ */
+export async function isPublicResolvableHost(rawHostname: string): Promise<boolean> {
+  const host = rawHostname
+    .trim()
+    .toLowerCase()
+    .replace(/^\[|\]$/g, "")
+    .replace(/\.+$/, "");
+  if (isBlockedPrivateHost(host)) return false;
+
+  // Numeric literal already verified by isBlockedPrivateHost
+  if (/^\d{1,3}(?:\.\d{1,3}){3}$/.test(host) || host.includes(":")) {
+    return true;
+  }
+
+  try {
+    const records = await dns.lookup(host, { all: true, verbatim: true });
+    if (!records || records.length === 0) return false;
+    return records.every((rec) => !isBlockedPrivateHost(rec.address));
+  } catch {
+    return false;
+  }
 }
 
 export function isAllowedPublicHttpUrl(rawUrl: string): boolean {

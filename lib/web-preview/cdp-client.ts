@@ -11,6 +11,8 @@ interface CdpMessage {
 export class EphemeralCdpClient {
   private ws: WebSocket;
   private nextId = 1;
+  private closed = false;
+  private eventListener: ((method: string, params: Record<string, unknown>) => void) | null = null;
   private pending = new Map<
     number,
     { resolve: (val: Record<string, unknown>) => void; reject: (err: Error) => void }
@@ -33,6 +35,19 @@ export class EphemeralCdpClient {
         // Ignore malformed CDP event frame
       }
     });
+    const rejectAllPending = (reason: string) => {
+      this.closed = true;
+      for (const [, waiter] of this.pending) {
+        waiter.reject(new Error(reason));
+      }
+      this.pending.clear();
+    };
+    this.ws.addEventListener("close", () => rejectAllPending("CDP WebSocket closed"));
+    this.ws.addEventListener("error", () => rejectAllPending("CDP WebSocket error"));
+  }
+
+  public setEventListener(fn: ((method: string, params: Record<string, unknown>) => void) | null): void {
+    this.eventListener = fn;
   }
 
   private handleMessage(msg: CdpMessage): void {
@@ -45,6 +60,13 @@ export class EphemeralCdpClient {
       return;
     }
     if (!msg.method || !msg.params) return;
+    if (this.eventListener) {
+      try {
+        this.eventListener(msg.method, msg.params);
+      } catch {
+        // Non-fatal custom event handler error
+      }
+    }
 
     if (msg.method === "Runtime.consoleAPICalled") this.handleConsoleEvent(msg.params);
     else if (msg.method === "Runtime.exceptionThrown") this.handleExceptionEvent(msg.params);
@@ -113,20 +135,38 @@ export class EphemeralCdpClient {
   static async connect(wsUrl: string, timeoutMs = 8000): Promise<EphemeralCdpClient> {
     const ws = new WebSocket(wsUrl);
     await new Promise<void>((resolve, reject) => {
-      const timer = setTimeout(() => reject(new Error("CDP WebSocket connect timeout")), timeoutMs);
-      ws.addEventListener("open", () => {
-        clearTimeout(timer);
-        resolve();
-      });
-      ws.addEventListener("error", () => {
-        clearTimeout(timer);
-        reject(new Error("CDP WebSocket connection failed"));
-      });
+      const timer = setTimeout(() => {
+        try {
+          ws.close();
+        } catch {
+          // ignore
+        }
+        reject(new Error("CDP WebSocket connect timeout"));
+      }, timeoutMs);
+      ws.addEventListener(
+        "open",
+        () => {
+          clearTimeout(timer);
+          resolve();
+        },
+        { once: true }
+      );
+      ws.addEventListener(
+        "error",
+        () => {
+          clearTimeout(timer);
+          reject(new Error("CDP WebSocket connection failed"));
+        },
+        { once: true }
+      );
     });
     return new EphemeralCdpClient(ws);
   }
 
   send(method: string, params: Record<string, unknown> = {}, timeoutMs = 10000): Promise<Record<string, unknown>> {
+    if (this.closed || this.ws.readyState !== WebSocket.OPEN) {
+      return Promise.reject(new Error(`CDP socket closed before ${method}`));
+    }
     const id = this.nextId++;
     return new Promise((resolve, reject) => {
       const timer = setTimeout(() => {
@@ -143,11 +183,23 @@ export class EphemeralCdpClient {
           reject(err);
         },
       });
-      this.ws.send(JSON.stringify({ id, method, params }));
+      try {
+        this.ws.send(JSON.stringify({ id, method, params }));
+      } catch (err) {
+        clearTimeout(timer);
+        this.pending.delete(id);
+        reject(err instanceof Error ? err : new Error("CDP send failed"));
+      }
     });
   }
 
   close(): void {
+    this.closed = true;
+    this.eventListener = null;
+    for (const [, waiter] of this.pending) {
+      waiter.reject(new Error("CDP client closed"));
+    }
+    this.pending.clear();
     try {
       this.ws.close();
     } catch {
