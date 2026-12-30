@@ -11,9 +11,9 @@ const RELEASES_URL = "https://github.com/brbrpatapimm/BitterAI/releases/latest";
 
 const NAV_LINKS = [
   { href: "#features", label: "Features" },
-  { href: "#architecture", label: "Architecture" },
-  { href: "#quick-start", label: "Quick start" },
-  { href: "#benchmarks", label: "Benchmarks" },
+  { href: "#how-it-works", label: "How it works" },
+  { href: "#speed", label: "Speed" },
+  { href: "#get-started", label: "Get started" },
   { href: "/docs", label: "Docs" },
 ] as const;
 
