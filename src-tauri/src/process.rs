@@ -1,3 +1,4 @@
+#![cfg_attr(debug_assertions, allow(dead_code))]
 use std::fs::{self, OpenOptions};
 use std::io::{Read, Write};
 use std::net::{SocketAddr, TcpListener, TcpStream};

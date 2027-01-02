@@ -2,6 +2,14 @@ import { randomUUID } from "node:crypto";
 import { readAliasedValue, readOptionalString } from "@/lib/chat/tools/arguments";
 import type OpenAI from "openai";
 import { callMcpServerTool, getCachedMcpStatusMap } from "@/lib/mcp-client";
+import {
+  buildMcpCallCacheKey,
+  clearCrossTurnMcpAuthBlock,
+  detectMcpAuthOrPassInactive,
+  getCrossTurnMcpAuthBlock,
+  isReadOnlyMcpToolName,
+  recordCrossTurnMcpAuthBlock,
+} from "@/lib/mcp/tool-guards";
 import { readMcpServers, slugifyMcpId } from "@/lib/mcp-store";
 import {
   deriveBrandIconUrl,
@@ -24,7 +32,9 @@ export function handleLoadMcpTools(
     ToolExecutionContext,
     | "activeMcpBindings" | "args" | "call" | "chatMessages" | "loadedLazyMcpTools"
     | "mcpBindingMap" | "send" | "toolsUsed"
-  >,
+  > & {
+    toolTurn?: ToolExecutionContext["toolTurn"];
+  },
 ): ToolExecutionResult {
   const {
     args,
@@ -35,6 +45,7 @@ export function handleLoadMcpTools(
     send,
     chatMessages,
     call,
+    toolTurn,
    } = context;
   const serverFilter = readOptionalString(args.server);
   const queryFilter = readOptionalString(args.query);
@@ -42,9 +53,33 @@ export function handleLoadMcpTools(
     server: serverFilter,
     query: queryFilter,
   });
+  const availableTools: typeof resolved.tools = [];
+  const unavailableServerMap = new Map<
+    string,
+    { id: string; name: string; reason: string; hint: string }
+  >();
   for (const t of resolved.tools) {
     const binding = mcpBindingMap.get(t.name);
-    if (binding && !loadedLazyMcpTools.has(t.name)) {
+    if (!binding) continue;
+    const blockedReason =
+      toolTurn?.mcpAuthBlockedServers?.get(binding.server.id) ??
+      getCrossTurnMcpAuthBlock(binding.server.id);
+    if (blockedReason) {
+      if (!unavailableServerMap.has(binding.server.id)) {
+        const isRemoteHttp = binding.server.transport === "http";
+        unavailableServerMap.set(binding.server.id, {
+          id: binding.server.id,
+          name: binding.server.name,
+          reason: blockedReason,
+          hint: isRemoteHttp
+            ? `Do NOT call ${binding.server.name} MCP tools (${blockedReason}); use \`virtual_browser\` directly on the website instead.`
+            : `Do NOT call ${binding.server.name} MCP tools (${blockedReason}); inform the user to reconnect authentication.`,
+        });
+      }
+      continue;
+    }
+    availableTools.push(t);
+    if (!loadedLazyMcpTools.has(t.name)) {
       loadedLazyMcpTools.set(t.name, {
         type: "function",
         function: {
@@ -55,16 +90,39 @@ export function handleLoadMcpTools(
       });
     }
   }
+  const unavailableServers = Array.from(unavailableServerMap.values());
   toolsUsed.push("load_mcp_tools");
   send("tool_call", {
     name: "load_mcp_tools",
     path: serverFilter || queryFilter || "all",
-    count: resolved.tools.length,
+    count: availableTools.length,
+    ...(availableTools.length === 0 && unavailableServers.length > 0
+      ? { status: "blocked", blocked: true }
+      : {}),
   });
 
   let payload: Record<string, unknown>;
-  if (resolved.tools.length > 0) {
-    payload = { ...resolved, ok: true, status: "loaded" };
+  if (availableTools.length > 0) {
+    payload = {
+      ...resolved,
+      tools: availableTools,
+      ok: true,
+      status: "loaded",
+      ...(unavailableServers.length > 0 ? { unavailableServers } : {}),
+    };
+  } else if (unavailableServers.length > 0) {
+    const primary = unavailableServers[0];
+    payload = {
+      ...resolved,
+      tools: [],
+      ok: false,
+      status: "unavailable",
+      circuitBroken: true,
+      server: primary.name,
+      unavailableServers,
+      error: `${primary.name} MCP is currently unavailable (${primary.reason}).`,
+      hint: primary.hint,
+    };
   } else {
     const serverFilterLower = (serverFilter || "").trim().toLowerCase();
     const hasActiveMatch =
@@ -258,7 +316,7 @@ export async function handleProposeConnection(
   });
 }
 
-function normalizeAndValidateMcpArgs(
+export function normalizeAndValidateMcpArgs(
   toolName: string,
   rawArgs: Record<string, unknown>,
   inputSchema: Record<string, unknown> | undefined
@@ -323,6 +381,15 @@ function normalizeAndValidateMcpArgs(
   return { args: normalized };
 }
 
+export {
+  buildMcpCallCacheKey,
+  clearCrossTurnMcpAuthBlock,
+  detectMcpAuthOrPassInactive,
+  getCrossTurnMcpAuthBlock,
+  isReadOnlyMcpToolName,
+  recordCrossTurnMcpAuthBlock,
+};
+
 export async function handleMcpTool(
   context: Pick<
     ToolExecutionContext,
@@ -330,6 +397,7 @@ export async function handleMcpTool(
   > & {
     collectedToolItems?: ToolExecutionContext["collectedToolItems"];
     knownSecrets?: ToolExecutionContext["knownSecrets"];
+    toolTurn?: ToolExecutionContext["toolTurn"];
   },
 ): Promise<ToolExecutionResult> {
   const {
@@ -341,6 +409,7 @@ export async function handleMcpTool(
     chatMessages,
     collectedToolItems,
     knownSecrets,
+    toolTurn,
    } = context;
   const binding = mcpBindingMap.get(call.name)!;
   const checked = normalizeAndValidateMcpArgs(
@@ -391,6 +460,50 @@ export async function handleMcpTool(
     });
     return;
   }
+  // 1) Auth / pass-inactive circuit breaker (within-turn + 10-min cross-turn TTL)
+  const blockedReason =
+    toolTurn?.mcpAuthBlockedServers?.get(binding.server.id) ??
+    getCrossTurnMcpAuthBlock(binding.server.id);
+  if (blockedReason) {
+    const isRemoteHttp = binding.server.transport === "http";
+    chatMessages.push({
+      role: "tool",
+      tool_call_id: call.id,
+      content: JSON.stringify({
+        ok: false,
+        circuitBroken: true,
+        server: binding.server.name,
+        error: `${binding.server.name} MCP is unavailable (${blockedReason}).`,
+        hint: isRemoteHttp
+          ? `Stop calling ${binding.server.name} MCP tools in this turn and use \`virtual_browser\` directly on the website instead.`
+          : `Stop calling ${binding.server.name} MCP tools in this turn and inform the user that authentication needs to be reconnected.`,
+      }),
+    });
+    return;
+  }
+
+  // 2) Zero-latency per-turn dedup cache for identical read-only MCP calls
+  const isReadOnly = isReadOnlyMcpToolName(binding.tool.name);
+  const cacheKey = isReadOnly
+    ? buildMcpCallCacheKey(binding.server.id, binding.tool.name, checked.args)
+    : null;
+  const cachedRes = cacheKey ? toolTurn?.mcpCallCache?.get(cacheKey) : undefined;
+  if (cachedRes) {
+    chatMessages.push({
+      role: "tool",
+      tool_call_id: call.id,
+      content: cachedRes.ok
+        ? `${cachedRes.output}\n\n[Note: identical read-only MCP result cached from earlier in this turn — do not call ${binding.tool.name} again; proceed directly to the next step.]`
+        : JSON.stringify({
+            error: cachedRes.error || "MCP tool execution failed",
+            cached: true,
+            hint: "Already failed earlier in this turn — do not retry with identical arguments.",
+            output: cachedRes.output,
+          }),
+    });
+    return;
+  }
+
   const startedAt = Date.now();
   const wasPreExecuted = preExecutedMcp.has(call.id);
   const mcpRes =
@@ -402,6 +515,40 @@ export async function handleMcpTool(
       binding.tool.inputSchema
     ));
   const durationMs = wasPreExecuted ? undefined : Math.max(0, Date.now() - startedAt);
+
+  if (toolTurn) {
+    if (!isReadOnly && toolTurn.mcpCallCache) {
+      const serverPrefix = `${binding.server.id}::`;
+      for (const k of Array.from(toolTurn.mcpCallCache.keys())) {
+        if (k.startsWith(serverPrefix)) toolTurn.mcpCallCache.delete(k);
+      }
+    } else if (cacheKey) {
+      if (!toolTurn.mcpCallCache) toolTurn.mcpCallCache = new Map();
+      toolTurn.mcpCallCache.set(cacheKey, {
+        ok: mcpRes.ok,
+        output: mcpRes.output,
+        error: mcpRes.error,
+        needsOAuth: mcpRes.needsOAuth,
+      });
+    }
+  }
+
+  const authInactiveReason = detectMcpAuthOrPassInactive(mcpRes);
+  if (authInactiveReason) {
+    recordCrossTurnMcpAuthBlock(binding.server.id, authInactiveReason);
+    if (toolTurn) {
+      if (!toolTurn.mcpAuthBlockedServers) toolTurn.mcpAuthBlockedServers = new Map();
+      toolTurn.mcpAuthBlockedServers.set(binding.server.id, authInactiveReason);
+    }
+  } else if (
+    mcpRes.ok &&
+    typeof mcpRes.output === "string" &&
+    mcpRes.output.trim().length > 0 &&
+    !/"(?:ok|active)"\s*:\s*false\b/i.test(mcpRes.output.slice(0, 500)) &&
+    !/"error"\s*:/i.test(mcpRes.output.slice(0, 500))
+  ) {
+    clearCrossTurnMcpAuthBlock(binding.server.id);
+  }
   const rawPreview = typeof mcpRes.output === "string"
     ? redactSecrets(mcpRes.output, knownSecrets).replace(/\s+/g, " ").trim().slice(0, 300)
     : "";
@@ -456,14 +603,23 @@ export async function handleMcpTool(
     }
   }
 
+  const authPivotHint = authInactiveReason
+    ? binding.server.transport === "http"
+      ? `Note: ${binding.server.name} MCP auth/pass is inactive (${authInactiveReason}). Do NOT call more ${binding.server.name} MCP tools in this turn — switch directly to \`virtual_browser\` on the website if you need live data.`
+      : `Note: ${binding.server.name} MCP auth is unavailable (${authInactiveReason}). Do NOT retry ${binding.server.name} MCP tools in this turn.`
+    : undefined;
+
   chatMessages.push({
     role: "tool",
     tool_call_id: call.id,
     content: mcpRes.ok
-      ? mcpRes.output
+      ? authPivotHint
+        ? `${mcpRes.output}\n\n[${authPivotHint}]`
+        : mcpRes.output
       : JSON.stringify({
           error: mcpRes.error || "MCP tool execution failed",
           ...(mcpRes.needsOAuth ? { needsOAuth: true } : {}),
+          ...(authPivotHint ? { hint: authPivotHint } : {}),
           output: mcpRes.output,
         }),
   });

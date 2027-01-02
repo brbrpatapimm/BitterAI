@@ -171,7 +171,7 @@ export function ChatComposer({ props, draft, isEmptyStartState, isStreamingThisC
               handleAddFiles(dropped).catch(() => {});
             }}
             className={cn(
-              "mx-auto border bg-card transition-[border-color,box-shadow,background-color] duration-150 ease-[cubic-bezier(0.22,1,0.36,1)]",
+              "mx-auto min-w-0 overflow-hidden border bg-card transition-[border-color,box-shadow,background-color] duration-150 ease-[cubic-bezier(0.22,1,0.36,1)]",
               isEmptyStartState
                 ? "max-w-[660px] rounded-[15px] px-3 pt-2.5 pb-2 shadow-[inset_0_1px_0_rgba(255,255,255,0.9),0_10px_28px_rgba(0,0,0,0.06)] dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.08),0_12px_32px_rgba(0,0,0,0.38)]"
                 : "max-w-[680px] rounded-xl p-2 shadow-[var(--surface-highlight)]",

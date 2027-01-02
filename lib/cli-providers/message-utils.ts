@@ -42,15 +42,17 @@ export function extractImageBlocksFromContent(content: unknown): AcpImageBlock[]
   return out;
 }
 
-export function collectRecentImageBlocks(messages: unknown[], maxImages = 2): AcpImageBlock[] {
+export function collectRecentImageBlocks(messages: unknown[], maxImages = 6): AcpImageBlock[] {
   const collected: AcpImageBlock[] = [];
   for (let i = messages.length - 1; i >= 0 && collected.length < maxImages; i--) {
     const msg = messages[i];
     if (!msg || typeof msg !== "object") continue;
     const imgs = extractImageBlocksFromContent((msg as { content?: unknown }).content);
-    for (let j = imgs.length - 1; j >= 0 && collected.length < maxImages; j--) {
-      collected.unshift(imgs[j]);
-    }
+    if (imgs.length === 0) continue;
+    // Preserve chronological order WITHIN each message (so Photo #1 is NEVER dropped when user sends 3+ photos)
+    const remaining = maxImages - collected.length;
+    const slice = imgs.slice(0, remaining);
+    collected.unshift(...slice);
   }
   return collected;
 }

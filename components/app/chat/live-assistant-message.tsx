@@ -27,7 +27,7 @@ import type { ChatPaneProps } from "./chat-types";
 import type { ChatScrollState } from "./use-chat-scroll";
 import type { CommandRequest } from "@/lib/types";
 import { MemoizedMarkdown } from "./message-markdown";
-import { ImagePreviewCard } from "./image-preview-card";
+import { ImagePreviewGallery } from "./image-preview-card";
 
 const BITTER_REASONING_LABELS = {
   thinking: "Thinking",
@@ -86,7 +86,8 @@ export function LiveAssistantMessage({ props, scroll, markdownComponents }: {
       id: st.id,
       name: st.name,
       title: st.detail ? `${st.label} · ${st.detail}` : st.label,
-      status: "complete",
+      status: st.status ?? "complete",
+      ...(st.error ? { error: st.error } : {}),
     }));
 
     for (const item of streamingTools) {
@@ -215,11 +216,14 @@ export function LiveAssistantMessage({ props, scroll, markdownComponents }: {
       )}
 
       {/* Live Captured Screenshots / Inspected Images */}
-      {streamingTools
-        .filter((item): item is ImagePreviewItem => item.kind === "image_preview")
-        .map((item) => (
-          <ImagePreviewCard key={item.id} item={item} />
-        ))}
+      {(() => {
+        const previewImages = streamingTools.filter(
+          (item): item is ImagePreviewItem => item.kind === "image_preview"
+        );
+        return previewImages.length > 0 ? (
+          <ImagePreviewGallery items={previewImages} />
+        ) : null;
+      })()}
 
       {/* Live Visual Diff Comparisons */}
       {streamingTools

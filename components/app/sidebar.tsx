@@ -76,15 +76,15 @@ function SidebarNavButton({
       className={cn(
         "relative flex h-8 w-full items-center justify-between rounded-lg px-2.5 text-left text-[13px] transition-colors duration-150 ease-[var(--motion-ease-out)]",
         active
-          ? "font-medium text-foreground"
-          : "text-text-secondary hover:bg-secondary/50 hover:text-foreground"
+          ? "font-medium text-[var(--sidebar-nav-fg)]"
+          : "text-[var(--sidebar-nav-fg)] hover:bg-[var(--sidebar-hover-bg)]"
       )}
     >
       {active && (
         <motion.span
           layoutId="sidebar-active-row"
           transition={springs.snappy}
-          className="surface-active absolute inset-0 rounded-lg border border-border"
+          className="absolute inset-0 rounded-lg border border-border bg-[var(--sidebar-active-bg)]"
         />
       )}
       <span className="relative z-10 inline-flex items-center gap-2">
@@ -124,11 +124,11 @@ export const Sidebar = React.memo(function Sidebar(props: SidebarProps) {
           <SidebarNavButton
             active={viewMode === "inbox"}
             onClick={onSelectInbox}
-            icon={<Inbox className="size-4 shrink-0 stroke-[1.5] text-muted-foreground" />}
+            icon={<Inbox className="size-4 shrink-0 stroke-[1.5] text-[var(--sidebar-nav-icon)]" />}
             label="Inbox"
             badge={
               conversations.length > 0 ? (
-                <span className="relative z-10 font-mono text-xs tabular-nums text-muted-foreground">
+                <span className="relative z-10 font-mono text-xs tabular-nums text-[var(--sidebar-meta-fg)]">
                   {conversations.length > 99 ? "99+" : conversations.length}
                 </span>
               ) : null
@@ -142,28 +142,28 @@ export const Sidebar = React.memo(function Sidebar(props: SidebarProps) {
             className={cn(
               "relative flex h-8 w-full items-center justify-between rounded-lg px-2.5 text-left text-[13px] transition-colors duration-150 ease-[var(--motion-ease-out)]",
               viewMode === "agents"
-                ? "font-medium text-foreground"
-                : "text-text-secondary hover:bg-secondary/50 hover:text-foreground"
+                ? "font-medium text-[var(--sidebar-nav-fg)]"
+                : "text-[var(--sidebar-nav-fg)] hover:bg-[var(--sidebar-hover-bg)]"
             )}
           >
             {viewMode === "agents" && (
               <motion.span
                 layoutId="sidebar-active-row"
                 transition={springs.snappy}
-                className="surface-active absolute inset-0 rounded-lg border border-border"
+                className="absolute inset-0 rounded-lg border border-border bg-[var(--sidebar-active-bg)]"
               />
             )}
             <span className="relative z-10 inline-flex items-center gap-2">
-              <TablerSubtaskIcon className="size-4 shrink-0 text-muted-foreground" />
+              <TablerSubtaskIcon className="size-4 shrink-0 text-[var(--sidebar-nav-icon)]" />
               <span>Agent Hub</span>
             </span>
             {runningAgentsCount > 0 ? (
-              <span className="relative z-10 inline-flex items-center gap-1.5 font-mono text-[11px] tabular-nums text-foreground">
+              <span className="relative z-10 inline-flex items-center gap-1.5 font-mono text-[11px] tabular-nums text-[var(--sidebar-nav-fg)]">
                 <span className="size-1.5 animate-pulse rounded-full bg-positive" />
                 {runningAgentsCount}
               </span>
             ) : unreadAgentsCount > 0 ? (
-              <span className="relative z-10 font-mono text-xs tabular-nums text-foreground">
+              <span className="relative z-10 font-mono text-xs tabular-nums text-[var(--sidebar-nav-fg)]">
                 {unreadAgentsCount > 99 ? "99+" : unreadAgentsCount}
               </span>
             ) : null}
@@ -172,11 +172,11 @@ export const Sidebar = React.memo(function Sidebar(props: SidebarProps) {
           <SidebarNavButton
             active={viewMode === "automations"}
             onClick={onSelectAutomations}
-            icon={<Clock className="size-4 shrink-0 stroke-[1.5] text-muted-foreground" />}
+            icon={<Clock className="size-4 shrink-0 stroke-[1.5] text-[var(--sidebar-nav-icon)]" />}
             label="Automations"
             badge={
               activeAutomationsCount > 0 ? (
-                <span className="relative z-10 font-mono text-xs tabular-nums text-muted-foreground">
+                <span className="relative z-10 font-mono text-xs tabular-nums text-[var(--sidebar-meta-fg)]">
                   {activeAutomationsCount}
                 </span>
               ) : null
@@ -186,7 +186,7 @@ export const Sidebar = React.memo(function Sidebar(props: SidebarProps) {
           <SidebarNavButton
             active={viewMode === "explore"}
             onClick={onSelectExplore}
-            icon={<TablerBlocksIcon className="size-4 shrink-0 text-muted-foreground" />}
+            icon={<TablerBlocksIcon className="size-4 shrink-0 text-[var(--sidebar-nav-icon)]" />}
             label="Extensions"
           />
 
@@ -194,9 +194,9 @@ export const Sidebar = React.memo(function Sidebar(props: SidebarProps) {
             type="button"
             {...press}
             onClick={() => onNewChat(activeWorkspaceId)}
-            className="flex h-8 w-full items-center gap-2 rounded-lg px-2.5 text-left text-[13px] text-text-secondary transition-colors duration-150 ease-[var(--motion-ease-out)] hover:bg-secondary/50 hover:text-foreground"
+            className="flex h-8 w-full items-center gap-2 rounded-lg px-2.5 text-left text-[13px] text-[var(--sidebar-nav-fg)] transition-colors duration-150 ease-[var(--motion-ease-out)] hover:bg-[var(--sidebar-hover-bg)]"
           >
-            <Plus className="size-4 shrink-0 stroke-[1.5] text-muted-foreground" />
+            <Plus className="size-4 shrink-0 stroke-[1.5] text-[var(--sidebar-nav-icon)]" />
             <span>Start conversation</span>
           </motion.button>
         </div>
@@ -205,13 +205,14 @@ export const Sidebar = React.memo(function Sidebar(props: SidebarProps) {
       <Separator />
 
       <div className="flex items-center justify-between px-3.5 pt-5 pb-2">
-        <span className="text-xs font-normal text-muted-foreground">Workspaces</span>
+        <span className="text-xs font-normal text-[var(--sidebar-section-fg)]">Workspaces</span>
         <Button
           type="button"
           variant="ghost"
           size="icon-xs"
           aria-label="New workspace"
           onClick={() => setWsDialogOpen(true)}
+          className="text-[var(--sidebar-section-fg)] hover:text-[var(--sidebar-nav-fg)]"
         >
           <Plus className="size-3.5" />
         </Button>
@@ -249,8 +250,8 @@ export const Sidebar = React.memo(function Sidebar(props: SidebarProps) {
             </AvatarFallback>
           </Avatar>
           <div className="min-w-0 flex-1">
-            <p className="truncate text-xs font-medium text-foreground">{displayName}</p>
-            {email && <p className="truncate text-[11px] text-muted-foreground">{email}</p>}
+            <p className="truncate text-xs font-medium text-[var(--sidebar-nav-fg)]">{displayName}</p>
+            {email && <p className="truncate text-[11px] text-[var(--sidebar-meta-fg)]">{email}</p>}
           </div>
           <Button
             type="button"
@@ -259,7 +260,7 @@ export const Sidebar = React.memo(function Sidebar(props: SidebarProps) {
             aria-label="Settings"
             title="Settings (⌘,)"
             onClick={onOpenSettings}
-            className="shrink-0 text-muted-foreground hover:text-foreground"
+            className="shrink-0 text-[var(--sidebar-nav-icon)] hover:text-[var(--sidebar-nav-fg)]"
           >
             <Settings className="size-4 stroke-[1.5]" />
           </Button>

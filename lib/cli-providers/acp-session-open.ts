@@ -168,7 +168,7 @@ export async function openOrReuseAcpSession(
   const promptText = options?.recoveryNotice
     ? `${basePromptText}\n\n${options.recoveryNotice}`
     : basePromptText;
-  const initialImages = collectRecentImageBlocks(messages, 2);
+  const initialImages = collectRecentImageBlocks(messages, 6);
   const promptBlocks: AcpPromptBlock[] = [
     { type: "text", text: promptText || "Hello" },
     ...initialImages,

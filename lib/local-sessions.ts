@@ -18,6 +18,15 @@ export interface LocalSessionMessage {
     status?: string;
     exitCode?: number;
     steps?: Array<{ title: string; status: string }>;
+    agents?: Array<{
+      role: string;
+      status: string;
+      stepsCount?: number;
+      durationMs?: number;
+      modelUsed?: string;
+      failureKind?: string;
+      error?: string;
+    }>;
   }>;
   createdAt: string;
 }
@@ -72,15 +81,27 @@ function summarizeToolCallsForLocalMirror(
       rec.kind === "mcp_tool" && typeof rec.serverName === "string" && typeof rec.toolName === "string"
         ? `${rec.serverName}/${rec.toolName}`
         : undefined;
+    const vbDisplayName =
+      rec.kind === "virtual_browser" && typeof rec.action === "string"
+        ? `virtual_browser/${rec.action}`
+        : undefined;
+    const vbPath =
+      rec.kind === "virtual_browser"
+        ? typeof rec.url === "string" && rec.url
+          ? rec.url.slice(0, 140)
+          : typeof rec.label === "string"
+            ? rec.label.slice(0, 120)
+            : undefined
+        : undefined;
     const summary: NonNullable<LocalSessionMessage["toolSummary"]>[number] = {
       kind: typeof rec.kind === "string" ? rec.kind : undefined,
-      name: mcpDisplayName ?? (typeof rec.name === "string" ? rec.name : undefined),
+      name: mcpDisplayName ?? vbDisplayName ?? (typeof rec.name === "string" ? rec.name : undefined),
       path:
         typeof rec.path === "string"
           ? rec.path
-          : rec.kind === "mcp_tool" && typeof rec.serverId === "string"
-            ? rec.serverId
-            : undefined,
+          : vbPath ?? (rec.kind === "mcp_tool" && typeof rec.serverId === "string"
+              ? rec.serverId
+              : undefined),
       command:
         typeof rec.command === "string" ? rec.command.replace(/\s+/g, " ").trim().slice(0, 180) : undefined,
       status: typeof rec.status === "string" ? rec.status : undefined,
@@ -90,6 +111,20 @@ function summarizeToolCallsForLocalMirror(
       summary.steps = rec.steps
         .filter((s): s is { title: string; status: string } => Boolean(s && typeof s === "object"))
         .map((s) => ({ title: String(s.title ?? ""), status: String(s.status ?? "pending") }));
+    }
+    if (rec.kind === "subagent_group" && Array.isArray(rec.agents)) {
+      summary.agents = rec.agents
+        .filter((a): a is Record<string, unknown> => Boolean(a && typeof a === "object"))
+        .slice(0, 12)
+        .map((a) => ({
+          role: String(a.role ?? "Sub-Agent").slice(0, 80),
+          status: String(a.status ?? "unknown"),
+          ...(typeof a.stepsCount === "number" ? { stepsCount: a.stepsCount } : {}),
+          ...(typeof a.durationMs === "number" ? { durationMs: a.durationMs } : {}),
+          ...(typeof a.modelUsed === "string" && a.modelUsed ? { modelUsed: a.modelUsed } : {}),
+          ...(typeof a.failureKind === "string" && a.failureKind ? { failureKind: a.failureKind } : {}),
+          ...(typeof a.error === "string" && a.error ? { error: a.error.slice(0, 180) } : {}),
+        }));
     }
     return summary;
   });
@@ -183,6 +218,7 @@ export function pruneOldLocalSessions(baseDataDir?: string): void {
 export function recordLocalSessionMessage(opts: {
   conversationId: string;
   title?: string;
+  forceTitle?: boolean;
   workspaceCwd?: string;
   message: {
     id?: string;
@@ -215,8 +251,9 @@ export function recordLocalSessionMessage(opts: {
     if (opts.workspaceCwd && !record.workspaceCwd) {
       record.workspaceCwd = opts.workspaceCwd;
     }
-    if (opts.title && (!record.title || record.title === "Conversation")) {
-      record.title = opts.title.replace(/\s+/g, " ").trim().slice(0, 120);
+    const cleanIncomingTitle = opts.title ? opts.title.replace(/\s+/g, " ").trim().slice(0, 120) : "";
+    if (cleanIncomingTitle && (opts.forceTitle || !record.title || record.title === "Conversation")) {
+      record.title = cleanIncomingTitle;
     }
 
     const msgId = opts.message.id || `msg_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
@@ -242,6 +279,26 @@ export function recordLocalSessionMessage(opts: {
 
     fs.writeFileSync(filePath, JSON.stringify(record, null, 2), "utf8");
     pruneOldLocalSessions();
+  } catch {
+    // Non-fatal local mirror
+  }
+}
+
+/**
+ * Syncs a renamed or canonical DB conversation title into `~/.bitter-ai/sessions/<id>.json`
+ * so local session inspection always matches the sidebar title.
+ */
+export function updateLocalSessionTitle(conversationId: string, title: string): void {
+  if (!conversationId) return;
+  const cleanTitle = title.replace(/\s+/g, " ").trim().slice(0, 120);
+  if (!cleanTitle) return;
+  try {
+    const filePath = getSessionFilePath(conversationId);
+    if (!fs.existsSync(filePath)) return;
+    const record = readJsonFileSync<LocalSessionRecord>(filePath);
+    if (record.title === cleanTitle) return;
+    record.title = cleanTitle;
+    writeFileAtomicSync(filePath, JSON.stringify(record, null, 2));
   } catch {
     // Non-fatal local mirror
   }

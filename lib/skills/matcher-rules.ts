@@ -46,7 +46,7 @@ export const BILINGUAL_SKILL_SYNONYMS: Array<{ promptRe: RegExp; skillHints: str
   },
   {
     promptRe: /\b(react|next\.?js|hydration|rerender|lighthouse|bundle)\b/i,
-    skillHints: ["react", "next", "vercel"],
+    skillHints: ["react", "next"],
   },
   {
     promptRe: /\b(animasi|animation|janky|choppy|stutter|60fps|will-change|keyframes|frame\s*budget)\b/i,
@@ -80,11 +80,12 @@ export const GENERIC_EXTERNAL_SKILL_SLUGS = new Set([
 export const NON_RESEARCH_SKILL_SLUGS = new Set([
   "windows-desktop-automation", "animation-performance", "performance",
   "systematic-debugging", "verification-before-completion", "playwright",
-  "agent-browser", "supabase",
+  "agent-browser", "supabase", "react-best-practices",
+  "access-protected-vercel-deployment", "deployments-cicd", "vercel-cli",
 ]);
 
 export const EXTERNAL_VENDOR_GATES: Array<{ labelToken: string; msgRe: RegExp }> = [
-  { labelToken: "vercel", msgRe: /\b(vercel|next\.?js|react|ai sdk|flags sdk)\b/i },
+  { labelToken: "vercel", msgRe: /\b(vercel|ai sdk|flags sdk)\b/i },
   { labelToken: "supabase", msgRe: /\b(supabase|postgres|postgresql|rls|edge function)\b/i },
   { labelToken: "figma", msgRe: /\b(figma|figjam)\b/i },
   { labelToken: "mobbin", msgRe: /\b(mobbin|redesign screen)\b/i },

@@ -11,6 +11,7 @@ import {
 } from "@/lib/web-preview/warm-browser";
 import { formatScrapeMetadataHeader, htmlToCleanText } from "./html-extract";
 import { isBlockedPrivateHost, isPublicResolvableHost } from "./net";
+import { assessWebDocumentQuality } from "./quality-gate";
 import type { ScrapeWebUrlResult } from "./scrape";
 
 const MAX_SCRAPE_CHARS = 18_000;
@@ -129,10 +130,15 @@ function formatLocalCdpHtmlResult(
     return { url: href, title: extracted.title, links: resolvedLinks, renderedVia: "local-cdp-fast" };
   }
 
-  const isChallenge = /enable javascript|please enable cookies|just a moment\.\.\.|checking your browser/i.test(
-    extracted.text.slice(0, 350)
-  );
-  if (extracted.text.length < 120 || isChallenge) return null;
+  const quality = assessWebDocumentQuality({
+    url: href,
+    title: extracted.title,
+    text: extracted.text,
+    hasStructuredData: extracted.structuredData.length > 0,
+    hasTables: extracted.tables.length > 0,
+    description: extracted.description,
+  });
+  if (!quality.acceptable || extracted.text.length < 120) return null;
 
   if (mode === "structured") {
     return {

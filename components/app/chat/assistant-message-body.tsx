@@ -20,11 +20,13 @@ import type {
   OAuthConnectionCardItem,
   ResearchSourcesItem,
   UiReferenceShowcaseItem,
+  VirtualBrowserToolItem,
   VisualDiffItem,
 } from "@/lib/types";
 import type { MessageActionHandlers } from "./chat-types";
+import { BrowserActivityPill } from "./browser-activity-pill";
 import { MemoizedMarkdown } from "./message-markdown";
-import { ImagePreviewCard } from "./image-preview-card";
+import { ImagePreviewGallery } from "./image-preview-card";
 import { CommandCard, ProposalCard } from "./message-tool-cards";
 
 interface AssistantMessageBodyProps {
@@ -84,11 +86,21 @@ export function AssistantMessageBody({
           />
         ))}
 
-      {tools
-        .filter((item): item is ImagePreviewItem => item.kind === "image_preview")
-        .map((item) => (
-          <ImagePreviewCard key={item.id} item={item} />
-        ))}
+      {(() => {
+        const vbItems = tools.filter(
+          (item): item is VirtualBrowserToolItem => item.kind === "virtual_browser"
+        );
+        return vbItems.length > 0 ? <BrowserActivityPill items={vbItems} /> : null;
+      })()}
+
+      {(() => {
+        const previewImages = tools.filter(
+          (item): item is ImagePreviewItem => item.kind === "image_preview"
+        );
+        return previewImages.length > 0 ? (
+          <ImagePreviewGallery items={previewImages} />
+        ) : null;
+      })()}
 
       {tools
         .filter((item): item is VisualDiffItem => item.kind === "visual_diff")

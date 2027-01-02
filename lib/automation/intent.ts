@@ -19,6 +19,15 @@ function hasDirectDesktopControlIntent(text: string): boolean {
   return DESKTOP_APP_TARGET_RE.test(text) && DESKTOP_CONTROL_VERB_RE.test(text);
 }
 
+const EXPLICIT_EXTERNAL_DESKTOP_APP_RE =
+  /\b(?:brave|chrome|edge|firefox|opera|vivaldi|spotify|discord|whatsapp|wa\s+web|telegram|notepad|vlc|steam|obs|zoom|slack|teams|calculator|calc|explorer|desktop|pc|komputer|laptop|layar|screen|mouse|kursor|aplikasi|jendela|window|volume|musik|lagu)\b/i;
+
+const WEB_URL_OR_DOMAIN_RE =
+  /https?:\/\/\S+|\b(?:github\.com|saucedemo\.com|the-internet\.herokuapp\.com|wispbyte\.com|vercel\.com|nextjs\.org|tauri\.app|rfc-editor\.org)\b/i;
+
+const TECHNICAL_PERF_OR_DIAG_RE =
+  /\b(?:delay|latency|cpu|ram|memory|memori|lag|ngedet|tersendat|stutter|spike|melonjak|lonjakan|optimasi|optimize|efisien|efesien|efficient|performa|performance|server|deploy|restart\s+server|bot\b|superbot|wispbyte|event\s*loop|buffer|cache|worker|sqlite|ffmpeg|yt-dlp|opus|thinking|solusi|penyebab|kenapa|apakah\s+(?:delay|bisa\s+lebih\s+cepat|ada\s+solusi))\b/i;
+
 export function isPureDesktopControlTurn(
   userMessage: string,
   recentContextText = "",
@@ -30,6 +39,14 @@ export function isPureDesktopControlTurn(
   if (!trimmed || trimmed.startsWith("/") || trimmed.length > 260) return false;
   if (CODING_OR_ANALYSIS_INTENT_RE.test(trimmed)) return false;
   if (NON_DESKTOP_RESEARCH_OR_INFO_RE.test(trimmed)) return false;
+  // Engineering/performance questions mentioning "play lagu" (e.g. Discord music bot latency/CPU) belong to coding/analysis
+  if (TECHNICAL_PERF_OR_DIAG_RE.test(trimmed) && !DESKTOP_APP_TARGET_RE.test(trimmed)) {
+    return false;
+  }
+  // Web URLs without explicit external-browser or native-desktop app targets belong strictly to Built-in Virtual Browser
+  if (WEB_URL_OR_DOMAIN_RE.test(trimmed) && !EXPLICIT_EXTERNAL_DESKTOP_APP_RE.test(trimmed)) {
+    return false;
+  }
 
   if (hasDirectDesktopControlIntent(trimmed)) return true;
 

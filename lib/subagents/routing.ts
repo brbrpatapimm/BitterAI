@@ -27,15 +27,21 @@ export function getProviderIdFromModel(modelId: string | null | undefined): stri
   return idx > 0 ? trimmed.slice(0, idx) : "gateway";
 }
 
+const MULTI_THREAD_CLI_RE = /^(?:antigravity|codex-cli)::/i;
+
 /**
  * Returns the proven safe concurrency cap for a model/provider:
- * - Single-session CLI daemons stay serialized (1)
+ * - Multi-thread CLI daemons (`codex-cli`, `antigravity`) run isolated threads/sessions: 3 read-only / 2 writers
+ * - Single-session CLI daemons (`claude-cli`, `gemini-cli`) stay serialized (1)
  * - API providers allow up to 4 concurrent read-only scouts or 2 concurrent writers
  */
 export function getProviderConcurrencyLimit(
   modelId: string | null | undefined,
   opts?: { readOnly?: boolean }
 ): number {
+  if (modelId && MULTI_THREAD_CLI_RE.test(modelId.trim())) {
+    return opts?.readOnly ? 3 : 2;
+  }
   if (isCliModelId(modelId)) return 1;
   return opts?.readOnly ? 4 : 2;
 }

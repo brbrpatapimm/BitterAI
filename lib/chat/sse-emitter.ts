@@ -27,6 +27,9 @@ export type ChatStreamEvent =
   | "text"
   | "tool_call"
   | "ui_references"
+  | "virtual_browser_activity"
+  | "virtual_browser_item"
+  | "virtual_browser_open"
   | "visual_diff";
 
 export function createChatSseEmitter(controller: ReadableStreamDefaultController<Uint8Array>, signal: AbortSignal) {

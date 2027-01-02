@@ -77,6 +77,7 @@ function resolveImmediateStop(
 
 function resolveContinuationAudit(
   verificationBlocksCompletion: boolean,
+  verificationMissingBlocksCompletion: boolean,
   exitedByLimit: boolean,
   exitedByLoopBreaker: boolean
 ): { reason: string; auditPromptReason: string } {
@@ -84,6 +85,12 @@ function resolveContinuationAudit(
     return {
       reason: "Verification failed after edits; continuing end-to-end to fix and re-verify.",
       auditPromptReason: `You emitted completion or paused while project verification is still FAILING. Do NOT emit ${GOAL_COMPLETE_SENTINEL} yet. Inspect the exact failing errors, fix the root cause with edit_file, and re-run run_verification until it passes.`,
+    };
+  }
+  if (verificationMissingBlocksCompletion) {
+    return {
+      reason: "Edits are unverified (verification pending); running verification before completion.",
+      auditPromptReason: `You emitted ${GOAL_COMPLETE_SENTINEL} after editing local files without passing verification yet. Run \`run_verification\` (or targeted tests/typecheck) now to prove your changes pass before emitting ${GOAL_COMPLETE_SENTINEL}.`,
     };
   }
   if (exitedByLimit) {
@@ -105,6 +112,27 @@ function resolveContinuationAudit(
   };
 }
 
+const UNFINISHED_WORK_CUE_RE =
+  /\b(?:still\s+need|remaining\s+(?:work|steps|tasks|files|items)|todo\b|not\s+(?:yet\s+)?(?:done|complete|finished)|next\s+step|in\s+progress|will\s+(?:now|next)\s+(?:create|edit|fix|run|implement|write)|part\s+\d|belum\s+selesai|masih\s+(?:perlu|kurang|ada)|tahap\s+(?:selanjutnya|berikutnya)|lanjutkan\?)\b/i;
+
+function isVerifiedNaturalCompletion(
+  input: GoalRoundEvaluationInput,
+  cleanedOutput: string
+): boolean {
+  if (
+    input.exitedByLimit ||
+    input.exitedByLoopBreaker ||
+    input.hasUnrecoveredTestFailure ||
+    !input.hadFileEdits ||
+    input.verificationStatus !== "passed" ||
+    input.toolCallsExecuted <= 0
+  ) {
+    return false;
+  }
+  if (cleanedOutput.length < 40) return false;
+  return !UNFINISHED_WORK_CUE_RE.test(cleanedOutput);
+}
+
 export function evaluateGoalRoundOutcome(input: GoalRoundEvaluationInput): GoalRoundEvaluation {
   const { state, outputText, toolCallsExecuted, hadFileEdits, canUseLocalFs, verificationStatus } = input;
   const hasComplete = hasGoalCompletionSentinel(outputText);
@@ -115,23 +143,42 @@ export function evaluateGoalRoundOutcome(input: GoalRoundEvaluationInput): GoalR
   const immediate = resolveImmediateStop(input, sentinel, outcomeSignature);
   if (immediate) return immediate;
 
-  const nextLoopBreakerCount = input.exitedByLoopBreaker ? state.consecutiveLoopBreakers + 1 : 0;
-  const madeNoProgress = toolCallsExecuted === 0 && !hadFileEdits && !hasComplete;
-  const nextStallCount = madeNoProgress ? state.stallCount + 1 : 0;
-  const counters = { sentinel, nextStallCount, nextLoopBreakerCount, outcomeSignature };
-
   const verificationBlocksCompletion =
     canUseLocalFs &&
     hadFileEdits &&
     verificationStatus !== "passed" &&
     (verificationStatus === "failed" || input.hasUnrecoveredTestFailure);
 
-  if (hasComplete && !verificationBlocksCompletion) {
+  // Never allow premature GOAL_COMPLETE after local edits when verification hasn't even run yet.
+  const verificationMissingBlocksCompletion =
+    hasComplete &&
+    canUseLocalFs &&
+    hadFileEdits &&
+    verificationStatus === "pending";
+
+  const nextLoopBreakerCount = input.exitedByLoopBreaker ? state.consecutiveLoopBreakers + 1 : 0;
+  // Also count repeated zero-tool-call passes where verification blocks premature GOAL_COMPLETE
+  // so a stubborn model cannot loop indefinitely without running verification.
+  const blockedWithoutAction =
+    toolCallsExecuted === 0 && (verificationBlocksCompletion || verificationMissingBlocksCompletion);
+  const madeNoProgress = (toolCallsExecuted === 0 && !hadFileEdits && !hasComplete) || blockedWithoutAction;
+  const nextStallCount = madeNoProgress ? state.stallCount + 1 : 0;
+  const counters = { sentinel, nextStallCount, nextLoopBreakerCount, outcomeSignature };
+
+  if (hasComplete && !verificationBlocksCompletion && !verificationMissingBlocksCompletion) {
     return makeDecision(
       { ...counters, nextStallCount: 0, nextLoopBreakerCount: 0 },
       "complete",
       "completed",
       verificationStatus === "passed" ? "Goal completed and verified." : "Goal completed."
+    );
+  }
+  if (!hasComplete && !verificationBlocksCompletion && isVerifiedNaturalCompletion(input, stripGoalSentinels(outputText))) {
+    return makeDecision(
+      { ...counters, nextStallCount: 0, nextLoopBreakerCount: 0 },
+      "complete",
+      "completed",
+      "Goal completed and verified."
     );
   }
   if (!state.autoContinue) {
@@ -141,7 +188,9 @@ export function evaluateGoalRoundOutcome(input: GoalRoundEvaluationInput): GoalR
       "paused",
       verificationBlocksCompletion
         ? "Bounded goal ended with failing verification."
-        : "Bounded goal ended before completion sentinel."
+        : verificationMissingBlocksCompletion
+          ? "Bounded goal ended with unverified local edits."
+          : "Bounded goal ended before completion sentinel."
     );
   }
   if (nextLoopBreakerCount >= GOAL_MAX_CONSECUTIVE_LOOP_BREAKERS) {
@@ -171,6 +220,7 @@ export function evaluateGoalRoundOutcome(input: GoalRoundEvaluationInput): GoalR
 
   const audit = resolveContinuationAudit(
     verificationBlocksCompletion,
+    verificationMissingBlocksCompletion,
     input.exitedByLimit,
     input.exitedByLoopBreaker
   );

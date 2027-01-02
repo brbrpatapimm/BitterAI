@@ -166,10 +166,10 @@ export async function fetchWithTimeout(
   }
 }
 
-function validateRedirectTarget(
+async function validateRedirectTarget(
   loc: string,
   currentUrl: string
-): { nextUrl?: string; blockedRedirect?: string } {
+): Promise<{ nextUrl?: string; blockedRedirect?: string }> {
   let nextParsed: URL;
   try {
     nextParsed = new URL(loc, currentUrl);
@@ -179,8 +179,11 @@ function validateRedirectTarget(
   if (nextParsed.protocol !== "http:" && nextParsed.protocol !== "https:") {
     return { blockedRedirect: "Redirect target uses a non-HTTP(S) scheme." };
   }
-  if (isBlockedPrivateHost(nextParsed.hostname)) {
-    return { blockedRedirect: "Redirect target points to a blocked private/internal host." };
+  if (nextParsed.username || nextParsed.password) {
+    return { blockedRedirect: "Redirect target contains embedded credentials." };
+  }
+  if (isBlockedPrivateHost(nextParsed.hostname) || !(await isPublicResolvableHost(nextParsed.hostname))) {
+    return { blockedRedirect: "Redirect target resolves to a blocked private/internal host." };
   }
   return { nextUrl: nextParsed.toString() };
 }
@@ -192,6 +195,15 @@ export async function fetchPublicWithSafeRedirects(
   maxRedirects = 6
 ): Promise<{ res: Response; finalUrl: string; blockedRedirect?: string }> {
   let currentUrl = initialUrl;
+  const hop0Check = await validateRedirectTarget(initialUrl, initialUrl);
+  if (hop0Check.blockedRedirect || !hop0Check.nextUrl) {
+    return {
+      res: new Response(null, { status: 403 }),
+      finalUrl: initialUrl,
+      blockedRedirect: hop0Check.blockedRedirect || "Initial target host is blocked.",
+    };
+  }
+  currentUrl = hop0Check.nextUrl;
   const deadline = Date.now() + timeoutMs;
 
   for (let hop = 0; hop <= maxRedirects; hop++) {
@@ -217,7 +229,7 @@ export async function fetchPublicWithSafeRedirects(
     if (res.status >= 300 && res.status < 400) {
       const loc = res.headers.get("location");
       if (!loc) return { res, finalUrl: currentUrl };
-      const check = validateRedirectTarget(loc, currentUrl);
+      const check = await validateRedirectTarget(loc, currentUrl);
       if (check.blockedRedirect || !check.nextUrl) {
         return { res, finalUrl: currentUrl, blockedRedirect: check.blockedRedirect };
       }

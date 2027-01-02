@@ -188,7 +188,11 @@ function stripUnmatchedTrailingParamTag(key: string, val: string): string {
     if (changed) continue;
     for (const tag of TRAILING_CONTROL_CLOSERS) {
       const escaped = escapeRegexLiteral(tag);
-      const trailingRe = new RegExp(`(?:(?:\\r?\\n)?[ \\t]*)?<\\/${escaped}\\s*>\\s*$`, "i");
+      const suffixPattern =
+        tag === "parameter"
+          ? "(?:[_-][a-zA-Z0-9_.-]+|\\s*=\\s*[\"']?[a-zA-Z0-9_.-]+[\"']?|\\s+name\\s*=\\s*(?:[\"'][^\"']+[\"']|[a-zA-Z0-9_.-]+))?"
+          : "";
+      const trailingRe = new RegExp(`(?:(?:\\r?\\n)?[ \\t]*)?<\\/${escaped}${suffixPattern}\\s*>\\s*$`, "i");
       if (!trailingRe.test(cur)) continue;
       const openRe = new RegExp(`<${escaped}\\b[^>]*>`, "i");
       if (openRe.test(cur)) continue;
@@ -200,19 +204,39 @@ function stripUnmatchedTrailingParamTag(key: string, val: string): string {
   return cur;
 }
 
+function unwrapXmlValueEnvelope(raw: string): string {
+  const trimmed = raw.trim();
+  const m = /^<value\b[^>]*>([\s\S]*?)<\/value>$/i.exec(trimmed);
+  if (!m) return raw;
+  // Only unwrap when the outer <value>...</value> is a single wrapper envelope (no nested <value>)
+  if (/<value\b/i.test(m[1])) return raw;
+  return cleanXmlParamValue(m[1]);
+}
+
+function extractParamAttrValue(attrStr: string | undefined): string | null {
+  if (!attrStr) return null;
+  const m = /\bvalue\s*=\s*(?:"([^"]*)"|'([^']*)')/i.exec(attrStr);
+  if (!m) return null;
+  return m[1] ?? m[2] ?? "";
+}
+
 function assignXmlParam(
   args: Record<string, unknown>,
   key: string,
   rawValue: string,
   forceString: boolean
 ): void {
+  const unwrapped = unwrapXmlValueEnvelope(cleanXmlParamValue(rawValue));
   const cleanedRaw = stripUnmatchedTrailingParamTag(
     key,
-    decodeXmlParamEntities(key, cleanXmlParamValue(rawValue))
+    decodeXmlParamEntities(key, unwrapped)
   );
   const isPathKey = /^(?:path|file_?path|target_?file|filename|file)$/i.test(key);
   const cleaned = isPathKey
-    ? cleanedRaw.replace(/<\/?\s*(?:path|file_?path|target_?file|filename|file|start_line|end_line|content|target|replacement|parameter|function|invoke|tool_call)\b[\s\S]*$/i, "").trim()
+    ? cleanedRaw
+        .replace(/^<\/?\s*value\b[^>]*>/i, "")
+        .replace(/<\/?\s*(?:value|path|file_?path|target_?file|filename|file|start_line|end_line|content|target|replacement|parameter|function|invoke|tool_call)\b[\s\S]*$/i, "")
+        .trim()
     : cleanedRaw;
   if (!cleaned && !forceString && rawValue === "") return;
   const keyLower = key.toLowerCase();
@@ -223,21 +247,32 @@ function assignXmlParam(
 }
 
 const XML_PARAM_HEAD = "<(?:\\s*(?:[｜|]\\s*){1,2}DSML\\s*(?:[｜|]\\s*){1,2})?parameter";
-const XML_PARAM_CLOSE = "<\\/(?:\\s*(?:[｜|]\\s*){1,2}DSML\\s*(?:[｜|]\\s*){1,2})?parameter\\s*>";
+const XML_PARAM_CLOSE =
+  "<\\/(?:\\s*(?:[｜|]\\s*){1,2}DSML\\s*(?:[｜|]\\s*){1,2})?parameter(?:[_-][a-zA-Z0-9_.-]+|\\s*=\\s*[\"']?[a-zA-Z0-9_.-]+[\"']?|\\s+name\\s*=\\s*(?:[\"'][^\"']+[\"']|[a-zA-Z0-9_.-]+))?\\s*>";
 
 function parseUnclosedRemainderParams(remainder: string, args: Record<string, unknown>): void {
   const openRe = new RegExp(
     `${XML_PARAM_HEAD}(?:\\s*=\\s*["']?([a-zA-Z0-9_.-]+)["']?|\\s+name\\s*=\\s*(?:["']([^"']+)["']|([a-zA-Z0-9_.-]+)))([^>]*)>`,
     "gi"
   );
-  const opens: Array<{ key: string; forceString: boolean; valueStart: number; tagStart: number }> = [];
+  const opens: Array<{
+    key: string;
+    forceString: boolean;
+    attrVal: string | null;
+    selfClosing: boolean;
+    valueStart: number;
+    tagStart: number;
+  }> = [];
   let om: RegExpExecArray | null;
   while ((om = openRe.exec(remainder)) !== null) {
     const key = (om[1] || om[2] || om[3] || "").trim();
     if (!key) continue;
+    const attrs = om[4] || "";
     opens.push({
       key,
-      forceString: /string\s*=\s*["']?true["']?/i.test(om[4] || ""),
+      forceString: /string\s*=\s*["']?true["']?/i.test(attrs),
+      attrVal: extractParamAttrValue(attrs),
+      selfClosing: /\/\s*$/.test(attrs),
       valueStart: openRe.lastIndex,
       tagStart: om.index,
     });
@@ -248,17 +283,24 @@ function parseUnclosedRemainderParams(remainder: string, args: Record<string, un
     );
   for (let i = 0; i < opens.length; i++) {
     const cur = opens[i];
+    if (cur.selfClosing && cur.attrVal !== null) {
+      assignXmlParam(args, cur.key, cur.attrVal, cur.forceString);
+      continue;
+    }
     const valueEnd = i + 1 < opens.length ? opens[i + 1].tagStart : remainder.length;
     const rawSlice = remainder.slice(cur.valueStart, valueEnd);
     const hadExplicitClose = trailingCloseRe.test(rawSlice);
     trailingCloseRe.lastIndex = 0;
     let rawVal = rawSlice.replace(trailingCloseRe, "");
     if (/>>\s*$/.test(rawVal)) rawVal = rawVal.replace(/>\s*$/, "");
+    if (!rawVal.trim() && cur.attrVal !== null) {
+      rawVal = cur.attrVal;
+    }
     const cleaned = stripUnmatchedTrailingParamTag(
       cur.key,
-      decodeXmlParamEntities(cur.key, cleanXmlParamValue(rawVal))
+      decodeXmlParamEntities(cur.key, unwrapXmlValueEnvelope(cleanXmlParamValue(rawVal)))
     );
-    if (cleaned || hadExplicitClose) {
+    if (cleaned || hadExplicitClose || cur.attrVal !== null) {
       assignXmlParam(args, cur.key, rawVal, cur.forceString || (!cleaned && hadExplicitClose));
     }
   }
@@ -270,8 +312,8 @@ function parseXmlParameters(body: string): Record<string, unknown> {
     `${XML_PARAM_HEAD}(?:\\s*=\\s*["']?([a-zA-Z0-9_.-]+)["']?|\\s+name\\s*=\\s*(?:["']([^"']+)["']|([a-zA-Z0-9_.-]+)))([^>]*)>([\\s\\S]*?)${XML_PARAM_CLOSE}`,
     "gi"
   );
-  const lineAnchoredParamOpenRe = new RegExp(
-    `(?:^|\\r?\\n)[ \\t]*${XML_PARAM_HEAD}(?:\\s*=|\\s+name\\s*=)`,
+  const inlineNextParamOpenRe = new RegExp(
+    `(?:(?:^|\\r?\\n)[ \\t]*|<\\/(?:\\s*(?:[｜|]\\s*){1,2}DSML\\s*(?:[｜|]\\s*){1,2})?parameter(?:[_-][a-zA-Z0-9_.-]+)?\\s*>\\s*)${XML_PARAM_HEAD}(?:\\s*=|\\s+name\\s*=)`,
     "i"
   );
   const openCount = (body.match(new RegExp(`${XML_PARAM_HEAD}(?:\\s*=|\\s+name\\s*=)`, "gi")) ?? []).length;
@@ -282,7 +324,7 @@ function parseXmlParameters(body: string): Record<string, unknown> {
   let m: RegExpExecArray | null;
   let unclosedSplitStart: number | null = null;
   while ((m = closedRe.exec(body)) !== null) {
-    if (hasUnbalancedParamTags && lineAnchoredParamOpenRe.test(m[5])) {
+    if (hasUnbalancedParamTags && inlineNextParamOpenRe.test(m[5])) {
       // An earlier `<parameter=...>` lacked its closing `</parameter>` tag and swallowed
       // a subsequent line-anchored parameter tag; split only from this match onward so
       // previously cleanly-closed parameters (like `path`) are preserved.
@@ -290,17 +332,12 @@ function parseXmlParameters(body: string): Record<string, unknown> {
       break;
     }
     const key = (m[1] || m[2] || m[3] || "").trim();
-    const forceString = /string\s*=\s*["']?true["']?/i.test(m[4] || "");
+    const attrs = m[4] || "";
+    const forceString = /string\s*=\s*["']?true["']?/i.test(attrs);
     if (key) {
-      const cleaned = stripUnmatchedTrailingParamTag(
-        key,
-        decodeXmlParamEntities(key, cleanXmlParamValue(m[5]))
-      );
-      const keyLower = key.toLowerCase();
-      args[key] =
-        forceString || (RAW_CODE_PARAM_KEYS.has(keyLower) && keyLower !== "edits" && keyLower !== "options" && keyLower !== "questions" && keyLower !== "replacementchunks" && keyLower !== "replacement_chunks" && keyLower !== "calls")
-          ? cleaned
-          : tryCoerceJsonValue(cleaned);
+      const attrVal = extractParamAttrValue(attrs);
+      const effectiveVal = !m[5].trim() && attrVal !== null ? attrVal : m[5];
+      assignXmlParam(args, key, effectiveVal, forceString || effectiveVal === "");
     }
     lastIndex = closedRe.lastIndex;
   }

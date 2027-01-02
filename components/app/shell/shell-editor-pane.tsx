@@ -25,6 +25,7 @@ interface ShellEditorPaneProps {
   setViewMode: React.Dispatch<React.SetStateAction<ShellViewMode>>;
   handleSendMessage: SendChatMessage;
   handleAskAiSelection: ComponentProps<typeof RightPanel>["onAskAiSelection"];
+  browserObstructed?: boolean;
 }
 
 export function ShellEditorPane({
@@ -40,6 +41,7 @@ export function ShellEditorPane({
   setViewMode,
   handleSendMessage,
   handleAskAiSelection,
+  browserObstructed,
 }: ShellEditorPaneProps) {
   const { isDesktop, terminalMode, localCwd } = desktop;
   const { activeWorkspaceId, files, selectedFilePath, setSelectedFilePath, loadWorkspaceFiles } = workspace;
@@ -70,6 +72,7 @@ export function ShellEditorPane({
         onClearTerminal={handleClearTerminal}
         runningCommand={runningCommand}
         isDesktop={isDesktop}
+        browserObstructed={browserObstructed}
         terminalMode={terminalMode}
         localCwd={localCwd}
         workspaceId={activeWorkspaceId}

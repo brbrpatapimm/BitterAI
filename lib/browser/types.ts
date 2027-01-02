@@ -41,6 +41,7 @@ export interface CdpActionResult {
 
 export interface CdpBatchStep {
   action: "click" | "type" | "press_key" | "scroll" | "wait" | "eval_js" | "navigate";
+  index?: number;
   elementName?: string;
   selector?: string;
   text?: string;
@@ -82,6 +83,8 @@ export interface CdpInspectResult {
   elements: CdpDomElement[];
   summary?: string;
   totalMatched?: number;
+  textSample?: string;
+  errorOverlays?: string[];
   error?: string;
 }
 

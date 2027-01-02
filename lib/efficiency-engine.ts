@@ -17,6 +17,7 @@
  */
 
 import type { EffortLevel } from "@/lib/types";
+import { resolveMidTurnReasoningEscalation } from "@/lib/reasoning/engine";
 
 const MAX_MANIFEST_SYMBOLS = 10;
 const MAX_MANIFEST_CHARS = 240;
@@ -297,28 +298,20 @@ export interface AdaptiveEffortInput {
   hadRecentError: boolean;
   verificationPassedCleanly: boolean;
   isActiveDesktopContext: boolean;
+  consecutiveVerifyFailures?: number;
+  unrecoveredStuckDetector?: boolean;
+  unrecoveredLoopBreaker?: boolean;
+  failedEditAttempts?: number;
 }
 
 /**
- * Dynamically scales per-step reasoning effort to cut wasted wall-clock thinking latency
- * on routine post-verification summary steps while keeping 100% full effort for planning,
- * architecture, edits, and error recovery.
+ * Dynamically scales per-step reasoning effort:
+ * - Escalates mid-turn (`low` -> `medium` -> `high`) when concrete trouble appears
+ *   (verification failures, stuck loops, or repeated edit failures)
+ * - Dials down to `medium` on routine post-verification wrap-up steps to save latency.
  */
 export function resolveAdaptiveStepEffort(input: AdaptiveEffortInput): EffortLevel {
-  if (input.isActiveDesktopContext) return "low";
-  if (input.baseEffort === "low" || input.baseEffort === "medium") {
-    return input.baseEffort;
-  }
-  // Never dial down Step 0 (initial architecture/planning) or any step after an error
-  if (input.stepIndex < 2 || input.hadRecentError) {
-    return input.baseEffort;
-  }
-  // Once verification/tests passed cleanly with zero errors, summarizing/wrapping up needs
-  // medium effort instead of 25-35s deep-thinking overhead.
-  if (input.verificationPassedCleanly) {
-    return "medium";
-  }
-  return input.baseEffort;
+  return resolveMidTurnReasoningEscalation(input).effort;
 }
 
 /**

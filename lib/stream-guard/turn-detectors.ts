@@ -15,11 +15,16 @@ const MONOLOGUE_LEAK_PHRASES: RegExp[] = [
   /\blet['’]s call the tool\b/i,
 ];
 
+const INDEXED_COUNTER_TOKEN_RE =
+  /\[\s*(?:ID|MSG|TURN|ITEM|STEP|USER|TOKEN|CHUNK|NODE)\s*[:=#-]?\s*\d+\s*\]/gi;
+
 /**
- * Detects runaway internal chain-of-thought self-talk loops emitted into user-facing text.
+ * Detects runaway internal chain-of-thought self-talk loops or autoregressive
+ * token-degeneracy loops (including incrementing-counter loops like `[ID: 1]user [ID: 2]user ...`)
+ * emitted into user-facing text.
  */
 export function detectMonologueLoop(text: string): { isLoop: boolean; reason?: string } {
-  if (!text || text.length < 180) return { isLoop: false };
+  if (!text || text.length < 120) return { isLoop: false };
   const prose = text
     .replace(/```[\s\S]*?```/g, " ")
     // Also strip unclosed trailing fenced code or XML tool blocks mid-stream
@@ -27,6 +32,17 @@ export function detectMonologueLoop(text: string): { isLoop: boolean; reason?: s
     .replace(/```[\s\S]*$/, " ")
     .replace(/<(?:tool_call|parameter|function)\b[\s\S]*$/i, " ")
     .trim();
+  if (prose.length < 100) return { isLoop: false };
+
+  // 1. Fast-fail explicit incrementing counter-marker degeneration (e.g. `[ID: 1]da [ID: 2]user ...`)
+  const counterMatches = prose.match(INDEXED_COUNTER_TOKEN_RE);
+  if (counterMatches && counterMatches.length >= 6) {
+    return {
+      isLoop: true,
+      reason: `indexed_token_degeneration (${counterMatches.length} markers)`,
+    };
+  }
+
   if (prose.length < 140) return { isLoop: false };
 
   let phraseHits = 0;
@@ -37,20 +53,25 @@ export function detectMonologueLoop(text: string): { isLoop: boolean; reason?: s
     return { isLoop: true, reason: `leaked_tool_monologue (${phraseHits} signals)` };
   }
 
-  if (prose.length >= 480) {
+  if (prose.length >= 260) {
     // Strip markdown link URLs, bare file/http URLs, and inline code spans before measuring
     // prose repetition so concise multi-file audits citing 6-10 workspace `file:///` links
     // do not falsely trip repetitive_degeneration on shared directory path segments.
+    // Normalize standalone numbers (`\b\d+\b` -> `#`) so incrementing-number degeneration loops
+    // (`id 1 user id 2 user ...`) cannot evade 4-word shingle detection.
     const proseForShingles = prose
       .replace(/\[([^\]]+)\]\((?:file:\/\/\/|https?:\/\/)[^)]+\)/gi, "$1")
       .replace(/(?:file:\/\/\/|https?:\/\/)\S+/gi, " ")
       .replace(/`[^`\n]{1,120}`/g, " ");
     const words = proseForShingles
       .toLowerCase()
-      .replace(/[^a-z0-9\s']/g, " ")
+      .replace(/\b\d+\b/g, "#")
+      .replace(/[^a-z0-9#\s']/g, " ")
       .split(/\s+/)
       .filter((w) => w.length > 0);
-    if (words.length >= 65) {
+    const minWords = prose.length >= 480 ? 65 : 42;
+    const minRatio = prose.length >= 480 ? 0.52 : 0.64;
+    if (words.length >= minWords) {
       const seen = new Set<string>();
       let repeats = 0;
       const totalShingles = words.length - 3;
@@ -60,7 +81,7 @@ export function detectMonologueLoop(text: string): { isLoop: boolean; reason?: s
         else seen.add(shingle);
       }
       const repeatRatio = repeats / Math.max(1, totalShingles);
-      if (repeatRatio >= 0.52) {
+      if (repeatRatio >= minRatio) {
         return { isLoop: true, reason: `repetitive_degeneration (${Math.round(repeatRatio * 100)}%)` };
       }
     }

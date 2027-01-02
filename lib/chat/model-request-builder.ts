@@ -58,6 +58,10 @@ export function createModelRequestBuilder({
         hadRecentError: turnProgress.lastStepHadToolError,
         verificationPassedCleanly: toolTurn.verification.status === "passed",
         isActiveDesktopContext,
+        consecutiveVerifyFailures: toolTurn.consecutivePostEditTestFailures,
+        unrecoveredStuckDetector: toolTurn.unrecoveredStuckDetector,
+        unrecoveredLoopBreaker: toolTurn.unrecoveredLoopBreaker,
+        failedEditAttempts: toolTurn.failedEditAttempts ?? 0,
       });
       const mappedEffort = mapEffortToReasoningParam(adaptiveEffort);
       // Prevent Nemotron high-effort tool-call reasoning-in-content loops
@@ -109,7 +113,7 @@ export function createModelRequestBuilder({
       const acpReq = reqPayload as unknown as Record<string, unknown>;
       acpReq._bitter_conversation_id = conversationId;
       acpReq._bitter_turn_id = currentTurnId;
-      if (useFreshAcpSessionThisStep) {
+      if (useFreshAcpSessionThisStep || stepProgress.forceFreshSessionForRetry) {
         acpReq._bitter_force_fresh_session = true;
       }
     }

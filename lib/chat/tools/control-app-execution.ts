@@ -1,7 +1,33 @@
 import { isOneOf } from "@/lib/chat/tools/arguments";
 import { controlDesktopApp, type ControlAppParams } from "@/lib/app-automation";
+import { isBrowserTarget } from "@/lib/automation/cdp-dispatch";
 import type { UserQuestionItem } from "@/lib/types";
 import type { ToolExecutionContext, ToolExecutionResult } from "./context";
+
+const BROWSER_AUTO_OPEN_ACTIONS = new Set<ControlAppParams["action"]>([
+  "navigate_url",
+  "search_youtube",
+  "batch",
+  "eval_js",
+  "whatsapp_send",
+  "google_forms_build",
+  "extract_page",
+  "check_page_health",
+  "enable_browser_cdp",
+]);
+
+function shouldOpenVirtualBrowserPanel(ctrlParams: ControlAppParams): boolean {
+  if (BROWSER_AUTO_OPEN_ACTIONS.has(ctrlParams.action)) return true;
+  if (
+    (ctrlParams.action === "click_element" ||
+      ctrlParams.action === "type_text" ||
+      ctrlParams.action === "scroll") &&
+    (Boolean(ctrlParams.tabMatch) || isBrowserTarget(ctrlParams.app))
+  ) {
+    return true;
+  }
+  return false;
+}
 
 function formatControlAction(ctrlParams: ControlAppParams) {
   return ctrlParams.action === "media"
@@ -42,6 +68,9 @@ export async function executeAuthorizedAppControl(context: ToolExecutionContext,
     return;
   }
   const label = formatControlAction(ctrlParams);
+  if (shouldOpenVirtualBrowserPanel(ctrlParams)) {
+    send("virtual_browser_open", {});
+  }
   send("status", {
     status: ctrlParams.action.startsWith("mouse_")
       ? "Controlling mouse..."

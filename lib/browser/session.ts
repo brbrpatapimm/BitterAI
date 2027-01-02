@@ -1,6 +1,6 @@
 import "server-only";
 
-import { getCdpPool } from "./pool";
+import { getCdpPool, normalizeCdpWsUrl } from "./pool";
 import type { CdpPoolSession } from "./types";
 
 const SPECIAL_KEY_MAP: Record<string, { key: string; code: string; vk: number; text?: string }> = {
@@ -73,6 +73,7 @@ export class CdpSession implements CdpPoolSession {
   private wsUrl: string;
   private closed = false;
   private nextId = 1;
+  private eventListeners = new Set<(method: string, params: Record<string, unknown>) => void>();
   private pending = new Map<
     number,
     {
@@ -89,6 +90,8 @@ export class CdpSession implements CdpPoolSession {
       try {
         const msg = JSON.parse(String(ev.data)) as {
           id?: number;
+          method?: string;
+          params?: Record<string, unknown>;
           result?: Record<string, unknown>;
           error?: { message?: string };
         };
@@ -98,6 +101,15 @@ export class CdpSession implements CdpPoolSession {
           clearTimeout(p.timer);
           if (msg.error) p.reject(new Error(msg.error.message || "CDP error"));
           else p.resolve(msg.result ?? {});
+        } else if (typeof msg.method === "string" && this.eventListeners.size > 0) {
+          const params = msg.params ?? {};
+          for (const listener of this.eventListeners) {
+            try {
+              listener(msg.method, params);
+            } catch {
+              // Isolate listener errors
+            }
+          }
         }
       } catch {
         // Ignore malformed event frames
@@ -105,6 +117,15 @@ export class CdpSession implements CdpPoolSession {
     });
     ws.addEventListener("close", () => {
       this.closed = true;
+      const listeners = Array.from(this.eventListeners);
+      this.eventListeners.clear();
+      for (const listener of listeners) {
+        try {
+          listener("__session_closed__", {});
+        } catch {
+          // Isolate listener errors
+        }
+      }
       const pool = getCdpPool();
       const entry = pool.get(this.wsUrl);
       if (entry?.session === this) {
@@ -123,14 +144,42 @@ export class CdpSession implements CdpPoolSession {
     return !this.closed && this.ws.readyState === WebSocket.OPEN;
   }
 
-  static async acquire(wsUrl: string, timeoutMs = 4000): Promise<CdpSession> {
+  public onEvent(listener: (method: string, params: Record<string, unknown>) => void): () => void {
+    this.eventListeners.add(listener);
+    const pool = getCdpPool();
+    const entry = pool.get(this.wsUrl);
+    if (entry?.session === this) {
+      clearTimeout(entry.idleTimer);
+    }
+    return () => {
+      this.eventListeners.delete(listener);
+      if (this.eventListeners.size === 0 && this.isOpen()) {
+        const cur = getCdpPool().get(this.wsUrl);
+        if (cur?.session === this) {
+          clearTimeout(cur.idleTimer);
+          cur.idleTimer = setTimeout(() => this.forceClose(), 90_000);
+          cur.idleTimer.unref?.();
+        }
+      }
+    };
+  }
+
+  public hasActiveListeners(): boolean {
+    return this.eventListeners.size > 0;
+  }
+
+  static async acquire(rawWsUrl: string, timeoutMs = 4000): Promise<CdpSession> {
+    const wsUrl = normalizeCdpWsUrl(rawWsUrl);
     const pool = getCdpPool();
     const existing = pool.get(wsUrl);
     if (existing && existing.session.isOpen()) {
       clearTimeout(existing.idleTimer);
-      existing.idleTimer = setTimeout(() => existing.session.forceClose(), 90_000);
-      existing.idleTimer.unref?.();
-      return existing.session as CdpSession;
+      const sess = existing.session as CdpSession;
+      if (!sess.hasActiveListeners()) {
+        existing.idleTimer = setTimeout(() => existing.session.forceClose(), 90_000);
+        existing.idleTimer.unref?.();
+      }
+      return sess;
     }
     if (existing) {
       clearTimeout(existing.idleTimer);
@@ -164,7 +213,8 @@ export class CdpSession implements CdpPoolSession {
     return connectPromise;
   }
 
-  static connect(wsUrl: string, timeoutMs = 4000): Promise<CdpSession> {
+  static connect(rawWsUrl: string, timeoutMs = 4000): Promise<CdpSession> {
+    const wsUrl = normalizeCdpWsUrl(rawWsUrl);
     return new Promise((resolve, reject) => {
       const ws = new WebSocket(wsUrl);
       const timer = setTimeout(() => {
@@ -280,6 +330,34 @@ export class CdpSession implements CdpPoolSession {
         clickCount: i,
       });
     }
+  }
+
+  async dispatchMouseButton(
+    phase: "mousePressed" | "mouseReleased",
+    x: number,
+    y: number,
+    button: "left" | "right" | "middle" = "left",
+    clickCount = 1,
+    buttons = 0
+  ) {
+    await this.send("Input.dispatchMouseEvent", {
+      type: phase,
+      x,
+      y,
+      button,
+      buttons,
+      clickCount: Math.max(1, Math.min(3, Math.round(clickCount))),
+    });
+  }
+
+  async dispatchMouseMove(x: number, y: number, buttons = 0) {
+    await this.send("Input.dispatchMouseEvent", {
+      type: "mouseMoved",
+      x,
+      y,
+      button: buttons & 1 ? "left" : buttons & 2 ? "right" : "none",
+      buttons,
+    });
   }
 
   async dispatchKeyCombo(combo: string): Promise<void> {

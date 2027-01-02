@@ -2,7 +2,7 @@ import { buildHighIqLocalSystemPrompt } from "@/lib/harness-iq";
 import { computePrefixHash, recordPrefixCacheCheck } from "@/lib/metrics/prefix-cache";
 
 const LIVE_UI_MENTION_RE =
-  /\b(?:screen|window|desktop|browser|tab|chrome|brave|edge|firefox|screenshot|monitor|display|ui|layar|jendela|tampilan|klik|click|mouse|scroll|hotkey|keyboard)\b/i;
+  /\b(?:screen|window|desktop|browser|tab|chrome|brave|edge|firefox|screenshot|monitor|display|ui|layar|jendela|tampilan|klik|click|mouse|scroll|hotkey|keyboard|website|web\s*app|halaman|situs|buka|localhost|https?:\/\/|youtube|form|dashboard|console|login|sign\s*in)\b/i;
 
 const DEFAULT_CONTEXT_WINDOW_TOKENS = 128_000;
 const DYNAMIC_BUDGET_RATIO = 0.25;
@@ -15,6 +15,7 @@ interface BuildSystemPromptInput {
   agentPrefs: Pick<import("@/lib/agent-context").AgentPreferences, "autoSubagentsEnabled">;
   workspaceFiles: { path: string; content: string }[];
   promptMasterBlock: string;
+  reasoningProtocolBlock?: string;
   skillsPromptBlock: string;
   autoSkillsBlock: string;
   mcpPromptBlock: string;
@@ -36,6 +37,7 @@ interface BuildSystemPromptInput {
   noSecondInterviewBlock: string;
   goalContractBlock?: string;
   instructionStateBlock?: string;
+  turnFocus?: import("@/lib/chat/turn-focus-resolver").TurnFocusResolution;
   /** Optional turn metadata used for live-context gating, budgeting, and prefix telemetry. */
   message?: string;
   isDesktopControlTurn?: boolean;
@@ -137,6 +139,7 @@ export function buildSystemPrompt({
   agentPrefs,
   workspaceFiles,
   promptMasterBlock,
+  reasoningProtocolBlock = "",
   skillsPromptBlock,
   autoSkillsBlock,
   mcpPromptBlock,
@@ -158,6 +161,7 @@ export function buildSystemPrompt({
   noSecondInterviewBlock,
   goalContractBlock = "",
   instructionStateBlock = "",
+  turnFocus,
   message,
   isDesktopControlTurn,
   isActiveDesktopContext,
@@ -170,7 +174,9 @@ export function buildSystemPrompt({
         controlDeviceAuthorized,
         hasEnabledSkills: enabledSkills.length > 0,
         autoSubagentsEnabled: agentPrefs.autoSubagentsEnabled,
-      })
+      }) +
+      "\n\nBUILT-IN BROWSER INITIATIVE: `virtual_browser` operates Bitter AI's sandboxed right-pane Chromium directly (no `/control-device` needed). Proactively call `virtual_browser` whenever the task needs a live/interactive site (YouTube, SPAs, dashboards, forms, login pages, `localhost` UI verification, clicking/typing/scrolling, or live viewport screenshots); prefer `web_search`/`scrape_url` for static factual Q&A. SPEED RULE: when the user explicitly asks to open/check a website OR an MCP server's auth/pass is inactive, go straight to `virtual_browser` immediately without looping MCP calls; `virtual_browser(navigate)` already returns a `pageText` digest, so only call `inspect`/`extract` when you need clickable coordinates or deeper DOM content." +
+      "\n\nOUTPUT VOICE & TAGLINE STRUCTURE: Open every substantive answer with 1 strong, punchy bold tagline sentence (`**...**`) that directly delivers the answer or completed outcome (answer-first, zero throat-clearing). Adapt the rest naturally to the task — never force a rigid template: keep quick Q&A brief and conversational; for longer analyses, audits, or multi-step completions, organize cleanly with short `###` headings, bold lead-in bullets (`- **Label:** detail`), and optional `> ` key-takeaway callouts. Never echo raw `[Tool Result: ...]` or internal JSON."
     : [
         "You are Bitter AI, a focused, pragmatic coding & web-research agent with VISION, LIVE INTERNET, SKILLS, and MCP access.",
         "Keep answers concise and actionable. Respond in the user's language.",
@@ -194,6 +200,8 @@ export function buildSystemPrompt({
     isActiveDesktopContext,
     message,
   });
+  const includeScreenUi = turnFocus ? turnFocus.includeScreenContext || includeLiveUi : includeLiveUi;
+  const includeBrowserUi = turnFocus ? turnFocus.includeBrowserContext : includeLiveUi;
 
   // Zone B: Session-Stable context
   const zoneBBlocks: BudgetedBlock[] = [
@@ -210,9 +218,15 @@ export function buildSystemPrompt({
     { name: "autoSkillsBlock", text: autoSkillsBlock, priority: 65 },
     { name: "deepCodingContextBlock", text: deepCodingContextBlock, priority: 45 },
     { name: "episodicMemoryRecall", text: withLeadingBlankLine(episodicMemoryRecall.block), priority: 40 },
-    { name: "liveScreenContextBlock", text: includeLiveUi ? liveScreenContextBlock : "", priority: 20 },
-    { name: "liveBrowserContextBlock", text: includeLiveUi ? liveBrowserContextBlock : "", priority: 15 },
-    { name: "desktopIntelligenceBlock", text: includeLiveUi ? desktopIntelligenceBlock : "", priority: 30 },
+    { name: "liveScreenContextBlock", text: includeScreenUi ? liveScreenContextBlock : "", priority: 20 },
+    {
+      name: "liveBrowserContextBlock",
+      text: includeBrowserUi ? liveBrowserContextBlock : "",
+      priority: 15,
+    },
+    { name: "desktopIntelligenceBlock", text: includeScreenUi ? desktopIntelligenceBlock : "", priority: 30 },
+    { name: "turnFocusAnchorBlock", text: turnFocus?.promptAnchorBlock ?? "", priority: 98 },
+    { name: "reasoningProtocolBlock", text: withLeadingBlankLine(reasoningProtocolBlock), priority: 92 },
     { name: "slashCommandCliHintBlock", text: slashCommandCliHintBlock, priority: 75 },
     { name: "planModeBlock", text: planModeBlock, priority: 95 },
     { name: "noSecondInterviewBlock", text: noSecondInterviewBlock, priority: 100 },

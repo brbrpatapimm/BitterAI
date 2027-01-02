@@ -27,6 +27,7 @@ import { scanProposedCodeQuality } from "@/lib/code-quality";
 import { runWebSearch, scrapeWebUrl } from "@/lib/web-tools";
 import { isTargetPermittedByScope } from "@/lib/subagents/delegation";
 import { evaluateDeterministicActionPolicy } from "@/lib/workforce/action-reviewer";
+import { evaluateWebTaintGuard, isWebTaintSourceTool } from "@/lib/security/web-taint-guard";
 
 export interface SubagentToolContext {
   canUseLocalFs: boolean;
@@ -39,6 +40,7 @@ export interface SubagentToolContext {
   checkpointOwner?: CheckpointOwner;
   allowedTargets?: string[];
   forbiddenTargets?: string[];
+  taintSources?: Set<string>;
   signal?: AbortSignal;
   onStepLabel?: (label: string) => void;
   onFileEdited: () => void;
@@ -365,6 +367,23 @@ export async function executeSubagentToolCall(
   args: Record<string, unknown>,
   ctx: SubagentToolContext
 ): Promise<string> {
+  if (ctx.taintSources && ctx.taintSources.size > 0) {
+    const taintCheck = evaluateWebTaintGuard({
+      toolName: name,
+      args,
+      taintSources: Array.from(ctx.taintSources),
+      actor: "subagent",
+    });
+    if (taintCheck.blocked) {
+      return JSON.stringify({
+        ok: false,
+        blocked: true,
+        policy: "web_taint_guard",
+        taintSources: Array.from(ctx.taintSources),
+        error: taintCheck.reason,
+      });
+    }
+  }
   if (name === "list_files") {
     return ctx.canUseLocalFs
       ? JSON.stringify(listLocalEntries(optStr(args.path), ctx.localCwd))
@@ -372,7 +391,13 @@ export async function executeSubagentToolCall(
   }
   if (name === "read_file") return execReadFile(args, ctx);
   if (ctx.canUseLocalFs && LOCAL_CODE_INTEL_HANDLERS[name]) return LOCAL_CODE_INTEL_HANDLERS[name](args, ctx);
-  if (WEB_TOOL_HANDLERS[name]) return WEB_TOOL_HANDLERS[name](args, ctx);
+  if (WEB_TOOL_HANDLERS[name]) {
+    const out = await WEB_TOOL_HANDLERS[name](args, ctx);
+    if (ctx.taintSources && isWebTaintSourceTool(name)) {
+      ctx.taintSources.add(name);
+    }
+    return out;
+  }
   if (ctx.canWrite && WRITE_TOOL_HANDLERS[name]) return WRITE_TOOL_HANDLERS[name](args, ctx);
   if (name === "run_verification" && ctx.canVerify) return execRunVerification(args, ctx);
   return JSON.stringify({ error: `Tool ${name} not permitted in sub-agent.` });

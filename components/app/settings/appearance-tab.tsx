@@ -20,6 +20,7 @@ import {
 } from "@/lib/appearance-store";
 import { CustomThemeForm } from "./custom-theme-form";
 import { SettingsSwitch } from "./settings-switch";
+import { SurfacePalettePopover } from "./surface-palette-popover";
 import type { CustomThemeInput } from "./use-appearance-settings";
 
 interface AppearanceTabProps {
@@ -39,6 +40,13 @@ export function AppearanceTab({
 }: AppearanceTabProps) {
   const [themeFilter, setThemeFilter] = React.useState<"all" | "dark" | "light" | "custom">("all");
   const [showCustomThemeForm, setShowCustomThemeForm] = React.useState(false);
+
+  const handleUpdateSurfaceColors = React.useCallback(
+    (surfaceColors: NonNullable<AppearanceSettings["surfaceColors"]>) => {
+      onUpdateAppearance({ surfaceColors });
+    },
+    [onUpdateAppearance]
+  );
 
   const visibleThemes = React.useMemo(() => {
     if (themeFilter === "dark") return allThemes.filter((t) => t.mode === "dark");
@@ -129,7 +137,7 @@ export function AppearanceTab({
                 >
                   <button
                     type="button"
-                    onClick={() => onUpdateAppearance({ themeId: preset.id })}
+                    onClick={() => onUpdateAppearance({ themeId: preset.id, surfaceColors: {} })}
                     className="flex min-h-[54px] w-full flex-col justify-between gap-2 text-left focus-visible:outline-none"
                   >
                     <div className="grid h-6 w-full grid-cols-4 overflow-hidden rounded-md border border-border">
@@ -165,6 +173,13 @@ export function AppearanceTab({
             })}
           </div>
         </div>
+
+        {/* Custom Surfaces RGB Popover Row */}
+        <SurfacePalettePopover
+          appearance={appearance}
+          onUpdateSurfaceColors={handleUpdateSurfaceColors}
+          onSaveAsPreset={onSaveCustomTheme}
+        />
 
         {/* Interface Grid Row */}
         <CardRow>

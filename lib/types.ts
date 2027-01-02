@@ -129,6 +129,7 @@ export interface SubagentRunResult {
   tokensTotal?: number;
   stepsCount: number;
   summary: string;
+  taintSources?: string[];
   durationMs?: number;
   error?: string;
 }
@@ -180,6 +181,18 @@ export interface McpToolCallItem {
   durationMs?: number;
   error?: string;
   outputPreview?: string;
+}
+
+export interface VirtualBrowserToolItem {
+  id: string;
+  kind: "virtual_browser";
+  action: string;
+  label: string;
+  url?: string;
+  title?: string;
+  status: "executed" | "error" | "paused";
+  durationMs?: number;
+  error?: string;
 }
 
 export interface OAuthConnectionCardItem {
@@ -251,6 +264,21 @@ export interface ResearchSourceEntry {
   snippet: string;
   sourceType?: "web" | "local";
   round?: number;
+  readDepth?: "full_read" | "snippet_only";
+  isPrimarySource?: boolean;
+  fetchedAt?: string;
+  qualityStatus?: string;
+  publishedHint?: string;
+}
+
+export interface ResearchCoverageSummary {
+  discovered: number;
+  fullRead: number;
+  snippetOnly: number;
+  restricted: number;
+  failed: number;
+  stopReason: string;
+  subQuestions?: string[];
 }
 
 export interface ResearchSourcesItem {
@@ -265,6 +293,7 @@ export interface ResearchSourcesItem {
   mode?: "speed" | "balanced" | "quality";
   focusSources?: string[];
   followUpQuestions?: string[];
+  coverage?: ResearchCoverageSummary;
 }
 
 export interface FollowUpChip {
@@ -314,6 +343,7 @@ export type AgentToolItem =
   | UiReferenceShowcaseItem
   | OAuthConnectionCardItem
   | McpToolCallItem
+  | VirtualBrowserToolItem
   | LiveUpdateItem
   | TurnOutcomeItem;
 
@@ -363,6 +393,8 @@ export interface StreamingToolTrace {
   name: string;
   label: string;
   detail?: string;
+  status?: "complete" | "error" | "canceled";
+  error?: string;
 }
 
 export interface ProfileData {

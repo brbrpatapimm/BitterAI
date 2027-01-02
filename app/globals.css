@@ -32,6 +32,16 @@
   --sidebar: #f4f6f9;
   --sidebar-foreground: #16181d;
   --sidebar-border: rgba(15, 23, 42, 0.08);
+  --sidebar-nav-fg: #18181b;
+  --sidebar-nav-icon: #4a4c54;
+  --sidebar-section-fg: #5e6068;
+  --sidebar-folder-fg: #5a5c64;
+  --sidebar-folder-active-fg: #2c2e35;
+  --sidebar-folder-icon: #62646c;
+  --sidebar-convo-fg: #34363d;
+  --sidebar-meta-fg: #5e6068;
+  --sidebar-active-bg: #ffffff;
+  --sidebar-hover-bg: rgba(15, 23, 42, 0.055);
   --workspace-rim: inset 0 1px 0 rgba(255, 255, 255, 0.85);
   --glass-bg: #ffffff;
   --glass-border: rgba(15, 23, 42, 0.09);
@@ -123,8 +133,18 @@
   --action-accent-hover: #0066d6;
   --ring: rgba(255, 255, 255, 0.22);
   --sidebar: #131415;
-  --sidebar-foreground: #ececf0;
+  --sidebar-foreground: #cccccc;
   --sidebar-border: rgba(255, 255, 255, 0.075);
+  --sidebar-nav-fg: #cccccc;
+  --sidebar-nav-icon: #9d9d9d;
+  --sidebar-section-fg: #7b7b7b;
+  --sidebar-folder-fg: #7b7b7b;
+  --sidebar-folder-active-fg: #a3a3a3;
+  --sidebar-folder-icon: #787878;
+  --sidebar-convo-fg: #9d9d9d;
+  --sidebar-meta-fg: #7b7b7b;
+  --sidebar-active-bg: #232325;
+  --sidebar-hover-bg: rgba(255, 255, 255, 0.055);
   --workspace-rim: inset 0 1px 0 rgba(255, 255, 255, 0.04);
   --glass-bg: #151618;
   --glass-border: rgba(255, 255, 255, 0.085);
@@ -481,7 +501,7 @@ html[data-bitter-grid="true"] body::before {
 .bitter-prose {
   color: var(--foreground);
   font-size: 14px;
-  line-height: 1.6;
+  line-height: 1.66;
   max-width: 100%;
   min-width: 0;
   overflow-wrap: anywhere;
@@ -497,8 +517,17 @@ html[data-bitter-grid="true"] body::before {
 }
 
 .bitter-prose p {
-  margin-top: 8px;
-  margin-bottom: 8px;
+  margin-top: 9px;
+  margin-bottom: 9px;
+  color: var(--foreground);
+}
+
+/* Strong ChatGPT-style opening tagline inside final assistant replies (leaves live_update untouched) */
+[data-assistant-reply="true"] .bitter-prose > p:first-child > strong:first-child {
+  font-size: 15px;
+  font-weight: 650;
+  letter-spacing: -0.015em;
+  line-height: 1.48;
   color: var(--foreground);
 }
 
@@ -507,11 +536,19 @@ html[data-bitter-grid="true"] body::before {
 .bitter-prose h3,
 .bitter-prose h4 {
   color: var(--foreground);
-  font-weight: 500;
-  letter-spacing: -0.01em;
-  line-height: 1.3;
-  margin-top: 16px;
+  font-weight: 600;
+  letter-spacing: -0.016em;
+  line-height: 1.35;
+  margin-top: 18px;
   margin-bottom: 8px;
+}
+
+/* Subtle section divider above non-leading H2/H3 in final replies (Ref 02 hierarchy) */
+[data-assistant-reply="true"] .bitter-prose > h2:not(:first-child),
+[data-assistant-reply="true"] .bitter-prose > h3:not(:first-child) {
+  margin-top: 20px;
+  padding-top: 14px;
+  border-top: 1px solid color-mix(in srgb, var(--border) 85%, transparent);
 }
 
 .bitter-prose h1 {
@@ -523,7 +560,7 @@ html[data-bitter-grid="true"] body::before {
 }
 
 .bitter-prose h3 {
-  font-size: 14px;
+  font-size: 14.5px;
 }
 
 .bitter-prose strong {
@@ -534,7 +571,7 @@ html[data-bitter-grid="true"] body::before {
 .bitter-prose ul,
 .bitter-prose ol {
   margin-top: 8px;
-  margin-bottom: 8px;
+  margin-bottom: 10px;
   padding-left: 20px;
 }
 
@@ -547,8 +584,8 @@ html[data-bitter-grid="true"] body::before {
 }
 
 .bitter-prose li {
-  margin-top: 4px;
-  margin-bottom: 4px;
+  margin-top: 5px;
+  margin-bottom: 5px;
   color: var(--foreground);
 }
 
@@ -562,11 +599,13 @@ html[data-bitter-grid="true"] body::before {
   margin: 16px 0;
 }
 
+/* Ref 03 soft-gray left-bar takeaway callout */
 .bitter-prose blockquote {
   margin: 12px 0;
-  padding-left: 12px;
-  border-left: 2px solid var(--border);
-  color: var(--text-secondary);
+  padding: 3px 0 3px 14px;
+  border-left: 2.5px solid rgba(161, 161, 170, 0.55);
+  color: var(--foreground);
+  opacity: 0.92;
 }
 
 .bitter-prose a:not(.bitter-url-pill):not(.bitter-url-stack-row) {
@@ -832,4 +871,41 @@ html[data-bitter-grid="true"] body::before {
   filter: blur(46px);
   pointer-events: none;
   z-index: 0;
+}
+
+/* Minimalist hairline RGB range slider for Appearance Surface Popover */
+.bitter-rgb-slider {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 100%;
+  height: 3.5px;
+  border-radius: 9999px;
+  background: color-mix(in srgb, var(--foreground) 12%, transparent);
+  outline: none;
+  cursor: pointer;
+}
+
+.bitter-rgb-slider::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 11px;
+  height: 11px;
+  border-radius: 9999px;
+  background: var(--foreground);
+  border: 1.5px solid var(--popover);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.35);
+  transition: transform 120ms ease;
+}
+
+.bitter-rgb-slider::-webkit-slider-thumb:hover {
+  transform: scale(1.14);
+}
+
+.bitter-rgb-slider::-moz-range-thumb {
+  width: 11px;
+  height: 11px;
+  border-radius: 9999px;
+  background: var(--foreground);
+  border: 1.5px solid var(--popover);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.35);
 }

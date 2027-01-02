@@ -5,7 +5,7 @@ export const MANAGE_DEV_SERVER_TOOL: OpenAI.Chat.Completions.ChatCompletionTool 
   function: {
     name: "manage_dev_server",
     description:
-      "Start, inspect logs, list, or cleanly stop a non-blocking background dev server (e.g. `npm run dev -- -p 3456`, `npx vite --port 5173`, `python -m http.server 4173`) so you can verify live localhost web apps via `preview_web(target='http://127.0.0.1:...')` without hanging `run_command`. NEVER use port 3000 (reserved by Bitter AI's desktop server).",
+      "Start, inspect logs, list, or cleanly stop a temporary local background dev server (e.g. `npm run dev -- -p 3456`, `npx vite --port 5173`, `python -m http.server 4173`) ONLY for local dev/preview verification (`preview_web`) without hanging `run_command`. NEVER use port 3000 (reserved by Bitter AI). NEVER silently launch a user's bot or remote production service locally as a substitute for remote hosting, and always stop temporary local test servers unless the user asked to keep them running.",
     parameters: {
       type: "object",
       properties: {
@@ -340,7 +340,7 @@ export const SCHEDULE_AUTOMATION_TOOL: OpenAI.Chat.Completions.ChatCompletionToo
   function: {
     name: "schedule_automation",
     description:
-      "Create a recurring scheduled background automation routine in Bitter AI (visible in the Automations sidebar) whenever the user asks to schedule or run a recurring task (e.g. daily AI news brief, periodic git/workspace check).",
+      "Create a recurring scheduled background automation routine in Bitter AI (visible in the Automations sidebar). ONLY call when the user explicitly requests a recurring schedule, reminder, or periodic background automation (e.g. 'every morning', 'setiap 12 jam', 'jadwalkan cek rutin') — NEVER create background schedules unprompted.",
     parameters: {
       type: "object",
       properties: {

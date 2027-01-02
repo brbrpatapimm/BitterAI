@@ -171,6 +171,7 @@ pub(crate) async fn window_set_mode(
     Ok(())
 }
 
+#[cfg_attr(debug_assertions, allow(dead_code))]
 pub(crate) fn set_splash_status(app_handle: &tauri::AppHandle, msg: &str) {
     if let Some(win) = app_handle
         .get_webview_window("splash")

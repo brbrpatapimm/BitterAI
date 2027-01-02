@@ -1,5 +1,6 @@
 import { randomUUID } from "crypto";
 import { generateSmartFollowUpChips } from "@/lib/agent-brain";
+import { stripGoalSentinels } from "@/lib/chat/goal-parser";
 import { buildPlanApprovalPayload } from "@/lib/plan-mode";
 import { extractImplicitUserQuestion, stripMetaSelfTalk } from "@/lib/stream-guard";
 import type { FollowUpSuggestionsItem, PlanApprovalItem, UserQuestionItem } from "@/lib/types";
@@ -51,6 +52,12 @@ export function prepareFinalReply({
     } else {
       syncPlanToClient(true);
     }
+  }
+
+  const sentinelStripped = stripGoalSentinels(toolTurn.assistantText);
+  if (sentinelStripped !== toolTurn.assistantText.trim()) {
+    toolTurn.assistantText = sentinelStripped;
+    send("replace_text", { text: toolTurn.assistantText });
   }
 
   if (!toolTurn.turnEmittedInteractivePlan) {

@@ -1,6 +1,6 @@
 import { handleAskUser, handlePresentUiReferences } from "./interaction-tools";
 import { handlePresentPlan, handleUpdatePlan } from "./plan-tools";
-import { handleDeepResearch, handleWebSearch, handleScrapeUrl, handleReverseImageSearch } from "./research-tools";
+import { handleCrawlSite, handleDeepResearch, handleWebSearch, handleScrapeUrl, handleReverseImageSearch } from "./research-tools";
 import { handleScheduleAutomation, handleManageDevServer, handleReadProjectDoc, handleManageSessionDoc, handleManageEngineeringTasks } from "./workspace-tools";
 import { handleConvertPdfToEditablePptx } from "./document-tools";
 import { handleInspectImage, handleGenerateImage } from "./image-tools";
@@ -16,7 +16,8 @@ import { handleWriteFile } from "./write-file-tool";
 import { handleRunCommand } from "./shell-tools";
 import { handleCaptureScreenshot } from "./screenshot-tool";
 import { handleCompareScreenshots } from "./compare-screenshots-tool";
-import { handleInspectAppUi, handleGetScreenActivity } from "./desktop-tools";
+import { handleInspectAppUi, handleGetScreenActivity, handleOpenVirtualBrowser } from "./desktop-tools";
+import { handleVirtualBrowser } from "./virtual-browser-tool";
 import { handleControlApp } from "./control-app-tool";
 import {
   handleControlBrowser,
@@ -39,6 +40,7 @@ const handlers = new Map<string, ToolHandler>([
   ["schedule_automation", handleScheduleAutomation],
   ["web_search", handleWebSearch],
   ["scrape_url", handleScrapeUrl],
+  ["crawl_site", handleCrawlSite],
   ["reverse_image_search", handleReverseImageSearch],
   ["convert_pdf_to_editable_pptx", handleConvertPdfToEditablePptx],
   ["inspect_image", handleInspectImage],
@@ -74,6 +76,8 @@ const handlers = new Map<string, ToolHandler>([
   ["control_input", handleControlInput],
   ["control_media", handleControlMedia],
   ["get_screen_activity", handleGetScreenActivity],
+  ["open_virtual_browser", handleOpenVirtualBrowser],
+  ["virtual_browser", handleVirtualBrowser],
   ["spawn_subagents", handleSpawnSubagents],
   ["message_subagent", handleMessageSubagent],
   ["solve_with_tournament", handleSolveWithTournament],

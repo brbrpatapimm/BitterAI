@@ -102,8 +102,8 @@ export function SidebarWorkspaceTree({
                 className={cn(
                   "group flex h-8 items-center justify-between gap-1 rounded-lg px-2 text-[13px] transition-colors duration-150",
                   isActiveWs
-                    ? "text-foreground"
-                    : "text-text-secondary hover:bg-secondary/40 hover:text-foreground"
+                    ? "text-[var(--sidebar-folder-active-fg)] hover:bg-[var(--sidebar-hover-bg)] hover:text-[var(--sidebar-nav-fg)]"
+                    : "text-[var(--sidebar-folder-fg)] hover:bg-[var(--sidebar-hover-bg)] hover:text-[var(--sidebar-convo-fg)]"
                 )}
               >
                 <button
@@ -113,17 +113,19 @@ export function SidebarWorkspaceTree({
                     onSelectWorkspace(ws.id);
                     toggleWorkspace(ws.id);
                   }}
-                  className="flex min-w-0 flex-1 items-center gap-2 text-left font-medium"
+                  className="flex min-w-0 flex-1 items-center gap-2 text-left font-normal"
                 >
                   <FolderIcon
                     className={cn(
                       "size-4 shrink-0 stroke-[1.5] transition-colors duration-150",
-                      isActiveWs ? "text-foreground/85" : "text-muted-foreground"
+                      isActiveWs
+                        ? "text-[var(--sidebar-folder-active-fg)]"
+                        : "text-[var(--sidebar-folder-icon)]"
                     )}
                   />
                   <span className="truncate">{ws.name}</span>
                   {ws.pinned && (
-                    <Pin className="size-3 shrink-0 stroke-[1.5] text-muted-foreground" />
+                    <Pin className="size-3 shrink-0 stroke-[1.5] text-[var(--sidebar-meta-fg)]" />
                   )}
                 </button>
 
@@ -196,7 +198,7 @@ export function SidebarWorkspaceTree({
                   <motion.div {...presets.collapse} className="overflow-hidden">
                     <div className="space-y-0.5 pt-0.5 pl-6">
                       {wsChats.length === 0 ? (
-                        <div className="flex h-7 items-center px-2 text-xs text-muted-foreground">
+                        <div className="flex h-7 items-center px-2 text-xs text-[var(--sidebar-meta-fg)]">
                           No conversations yet
                         </div>
                       ) : (
@@ -217,15 +219,15 @@ export function SidebarWorkspaceTree({
                               className={cn(
                                 "group relative flex h-8 items-center justify-between rounded-lg px-2 text-[13px] transition-colors duration-150",
                                 isSelected
-                                  ? "font-medium text-foreground"
-                                  : "text-text-secondary hover:bg-secondary/50 hover:text-foreground"
+                                  ? "font-medium text-[var(--sidebar-nav-fg)]"
+                                  : "text-[var(--sidebar-convo-fg)] hover:bg-[var(--sidebar-hover-bg)] hover:text-[var(--sidebar-nav-fg)]"
                               )}
                             >
                               {isSelected && (
                                 <motion.span
                                   layoutId="sidebar-active-row"
                                   transition={springs.snappy}
-                                  className="surface-active absolute inset-0 rounded-lg border border-border"
+                                  className="absolute inset-0 rounded-lg border border-border bg-[var(--sidebar-active-bg)]"
                                 />
                               )}
 

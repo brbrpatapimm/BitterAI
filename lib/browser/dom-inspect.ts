@@ -3,6 +3,7 @@ import "server-only";
 import { CDP_INTERACTIVE_SELECTOR } from "./dom-actions";
 import {
   getActiveBrowserCdpPort,
+  getLiveMirrorInternalState,
   reportAiBrowserActivity,
 } from "./live-mirror-state";
 import { listCdpPageTabs, pickBestTab } from "./pool";
@@ -36,24 +37,35 @@ function buildDomInspectScript(search: string, cap: number): string {
       try { matched = Array.from(rootNode.querySelectorAll(sel)); } catch {}
       for (const el of matched) list.push({ el, offsetX, offsetY, win });
 
-      let allHosts = [];
-      try { allHosts = Array.from(rootNode.querySelectorAll('*')); } catch {}
-      for (const host of allHosts) {
-        if (host.shadowRoot) {
-          list.push(...collectDeepElements(host.shadowRoot, offsetX, offsetY, depth + 1));
-        }
-        if ((host.tagName || '').toLowerCase() === 'iframe') {
-          try {
-            const idoc = host.contentDocument;
-            if (idoc) {
-              const ir = host.getBoundingClientRect();
-              if (ir.width > 10 && ir.height > 10) {
-                list.push(...collectDeepElements(idoc, offsetX + ir.left, offsetY + ir.top, depth + 1));
-              }
+      // Fast same-origin iframe traversal without full wildcard DOM sweep
+      let frames = [];
+      try { frames = Array.from(rootNode.querySelectorAll('iframe')); } catch {}
+      for (const frame of frames) {
+        try {
+          const idoc = frame.contentDocument;
+          if (idoc) {
+            const ir = frame.getBoundingClientRect();
+            if (ir.width > 10 && ir.height > 10) {
+              list.push(...collectDeepElements(idoc, offsetX + ir.left, offsetY + ir.top, depth + 1));
             }
-          } catch {}
-        }
+          }
+        } catch {}
       }
+
+      // Selective shadow-root discovery via TreeWalker (checks custom elements / shadow hosts with strict cap)
+      try {
+        const docForWalker = rootNode.nodeType === 9 ? rootNode : (rootNode.ownerDocument || document);
+        const walker = docForWalker.createTreeWalker(rootNode, 1 /* NodeFilter.SHOW_ELEMENT */);
+        let scanned = 0;
+        let cur = walker.nextNode();
+        while (cur && scanned < 450) {
+          scanned++;
+          if (cur.shadowRoot) {
+            list.push(...collectDeepElements(cur.shadowRoot, offsetX, offsetY, depth + 1));
+          }
+          cur = walker.nextNode();
+        }
+      } catch {}
       return list;
     };
 
@@ -73,28 +85,41 @@ function buildDomInspectScript(search: string, cap: number): string {
 
     for (const entry of nodes) {
       const { el, offsetX, offsetY, win } = entry;
-      let style;
-      try { style = win.getComputedStyle(el); } catch { style = window.getComputedStyle(el); }
-      if (style.display === 'none' || style.visibility === 'hidden' || Number(style.opacity) === 0) continue;
       const rawR = el.getBoundingClientRect();
       if (rawR.width <= 1 || rawR.height <= 1) continue;
       const left = rawR.left + offsetX;
       const top = rawR.top + offsetY;
       const bottom = rawR.bottom + offsetY;
       if (!q && (bottom < -400 || top > vh + 1200)) continue;
+      let style;
+      try { style = win.getComputedStyle(el); } catch { style = window.getComputedStyle(el); }
+      if (style.display === 'none' || style.visibility === 'hidden' || Number(style.opacity) === 0) continue;
 
       const tag = (el.tagName || '').toLowerCase();
       const role = (el.getAttribute('role') || '').toLowerCase();
       const aria = (el.getAttribute('aria-label') || '').trim();
+      const labelledById = (el.getAttribute('aria-labelledby') || '').trim().split(/\s+/)[0] || '';
+      const labelledByText = labelledById
+        ? ((document.getElementById(labelledById)?.innerText || '').replace(/\\s+/g, ' ').trim())
+        : '';
       const tip = (el.getAttribute('data-tooltip') || '').trim();
-      const ph = (el.getAttribute('placeholder') || '').trim();
+      const ph = (el.getAttribute('placeholder') || el.getAttribute('data-initial-value') || '').trim();
       const ttl = (el.getAttribute('title') || '').trim();
       const txt = (el.innerText || el.textContent || '').replace(/\\s+/g, ' ').trim();
       const val = (tag === 'input' || tag === 'textarea' || tag === 'select')
         ? String(el.value || '').trim()
         : (el.isContentEditable ? txt : '');
 
-      const rawName = aria || tip || ph || ttl || txt || val;
+      const isEditableCandidate =
+        tag === 'textarea' ||
+        (tag === 'input' && !['button', 'submit', 'reset', 'checkbox', 'radio', 'hidden'].includes((el.type || '').toLowerCase())) ||
+        el.isContentEditable ||
+        role === 'textbox';
+
+      let rawName = aria || labelledByText || tip || ph || ttl || txt || val;
+      if (!rawName && isEditableCandidate) {
+        rawName = (role || tag) + ' #' + (out.length + 1);
+      }
       if (!rawName) continue;
       const name = rawName.slice(0, 95);
       const controlType = role || (tag === 'a' ? 'link' : tag === 'input' ? (el.type || 'input') : tag);
@@ -142,7 +167,32 @@ function buildDomInspectScript(search: string, cap: number): string {
       });
     }
 
-    return { url: location.href, title: document.title, vw, vh, totalMatched, elements: out };
+    const errorOverlays = [];
+    try {
+      const nextPortal = document.querySelector('nextjs-portal');
+      if (nextPortal?.shadowRoot?.textContent?.trim()) {
+        errorOverlays.push('Next.js Overlay: ' + nextPortal.shadowRoot.textContent.trim().slice(0, 220));
+      }
+      const viteOverlay = document.querySelector('vite-error-overlay');
+      if (viteOverlay?.shadowRoot?.textContent?.trim()) {
+        errorOverlays.push('Vite Overlay: ' + viteOverlay.shadowRoot.textContent.trim().slice(0, 220));
+      }
+    } catch {}
+    const rawBody = (document.body?.innerText || '').replace(/[ \\t]+/g, ' ').replace(/\\n{3,}/g, '\\n\\n').trim();
+    if (/application error|unhandled runtime error|hydration failed|server error/i.test(rawBody.slice(0, 900))) {
+      errorOverlays.push('Runtime error text detected on page: ' + rawBody.slice(0, 220));
+    }
+
+    return {
+      url: location.href,
+      title: document.title,
+      vw,
+      vh,
+      totalMatched,
+      elements: out,
+      textSample: rawBody.slice(0, 900),
+      errorOverlays,
+    };
   })()`;
 }
 
@@ -152,8 +202,9 @@ export async function cdpInspectDom(
   maxElements = 60,
   port = getActiveBrowserCdpPort()
 ): Promise<CdpInspectResult> {
-  const tabs = await listCdpPageTabs(port);
-  const tab = pickBestTab(tabs, tabMatch);
+  let tabs = await listCdpPageTabs(port, false);
+  if (tabs.length === 0) tabs = await listCdpPageTabs(port, true);
+  const tab = pickBestTab(tabs, tabMatch, getLiveMirrorInternalState().activeTabId);
   if (!tab?.webSocketDebuggerUrl) {
     return {
       ok: false,
@@ -174,6 +225,8 @@ export async function cdpInspectDom(
       vh: number;
       totalMatched: number;
       elements: CdpDomElement[];
+      textSample?: string;
+      errorOverlays?: string[];
     }>(buildDomInspectScript((search || "").trim().toLowerCase(), cap));
 
     if (!snap) {
@@ -209,6 +262,8 @@ export async function cdpInspectDom(
       totalMatched: snap.totalMatched,
       summary: compactLines.join("\n"),
       elements: snap.elements,
+      textSample: snap.textSample ?? "",
+      errorOverlays: snap.errorOverlays ?? [],
     };
   } catch (err) {
     return {

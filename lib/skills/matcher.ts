@@ -161,8 +161,8 @@ function scoreSkillMatch(skill: InstalledSkill, ctx: MatchContext): number | nul
   }
 
   // Language-agnostic skill precision gate:
-  // Prevent single ambiguous technical/common words (e.g. "type", "prototype", "index") from
-  // hijacking unrelated coding prompts unless explicitly invoked or matched by >=2 terms.
+  // Prevent single ambiguous technical/common words (e.g. "type", "prototype", "index") or broad
+  // vendor hints from hijacking unrelated prompts unless explicitly invoked or matched lexically.
   const isExternal = skill.sourceKind === "external";
   const isSingleWordSlug = !/[-_\s]/.test(slugLower);
   const isAmbiguousSingleWordSkill =
@@ -171,11 +171,11 @@ function scoreSkillMatch(skill: InstalledSkill, ctx: MatchContext): number | nul
     ctx.explicitSlashSlug !== slugLower &&
     builtinScore === 0 &&
     !hintMatched;
-  const isCuratedMatch = builtinScore > 0 || hintMatched;
+  const isCuratedMatch = builtinScore > 0 || (hintMatched && !isExternal);
   const minThreshold = isAutoLearned
     ? 32
-    : isExternal && !isCuratedMatch
-      ? 30
+    : isExternal && ctx.explicitSlashSlug !== slugLower
+      ? 36
       : isAmbiguousSingleWordSkill
         ? 44
         : 22;
@@ -183,9 +183,11 @@ function scoreSkillMatch(skill: InstalledSkill, ctx: MatchContext): number | nul
     ? 2
     : isCuratedMatch
       ? 0
-      : isExternal || isAmbiguousSingleWordSkill
-        ? 2
-        : 1;
+      : isExternal
+        ? (ctx.explicitSlashSlug === slugLower ? 0 : hintMatched ? 1 : 2)
+        : isAmbiguousSingleWordSkill
+          ? 2
+          : 1;
   return score >= minThreshold && distinctMatches >= minDistinct ? score : null;
 }
 

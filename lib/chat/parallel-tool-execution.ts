@@ -4,6 +4,8 @@ import { scheduleWebSearch, scheduleScrapeUrl, scheduleGenerateImage, scheduleMc
 import { scheduleReadFile, scheduleListFiles, scheduleSearchCode, scheduleFindSymbol, scheduleGetDependencyGraph } from "./parallel-file-tasks";
 import { scheduleRepoMap, scheduleFindCallers, scheduleReadSymbol, scheduleLspQuery, scheduleSemanticCodeSearch, scheduleGitInspect, scheduleLspDiagnostics } from "./parallel-intel-tasks";
 import { collectSafeLeadingParallelCalls, runBoundedParallel } from "@/lib/chat/parallel-tools";
+import { isReadOnlyMcpToolName } from "@/lib/chat/tools/mcp-tools";
+import { parseLenientJson } from "@/lib/stream-guard/xml-parser";
 import { isToolAllowedForTurn } from "./tool-access";
 import type { PreparedChatTurn } from "@/lib/chat/prepare-chat-turn";
 
@@ -44,33 +46,34 @@ export async function preExecuteParallelTools({
   toolTurn,
   request,
 }: PreExecuteParallelToolsInput) {
-  const READONLY_MCP_TOOL_RE =
-    /^mcp__[^_]+__(?:ping|list_|get_|read_|search_|recall_|find_|check_|script_grep|gc_scan|dump_|decode_)/i;
+  const isBindingReadOnlyMcp = (name: string): boolean => {
+    const binding = mcpBindingMap.get(name);
+    return Boolean(binding && isReadOnlyMcpToolName(binding.tool.name));
+  };
   const results = createParallelToolResults();
 
   const safeParallelCalls = collectSafeLeadingParallelCalls(
     calls.filter((call) => isToolAllowedForTurn(call.name, allowedAgentToolNames, agentPrefs.localOnlyPrivacyMode)),
     {
-      isReadOnlyMcpTool: (name) =>
-        mcpBindingMap.has(name) && READONLY_MCP_TOOL_RE.test(name),
+      isReadOnlyMcpTool: isBindingReadOnlyMcp,
     }
   );
   if (safeParallelCalls.length >= 2) {
     const seenImageSavePaths = new Set<string>();
+    const seenMcpKeys = new Set<string>();
     const parallelTasks: Array<() => Promise<void>> = [];
     for (const c of safeParallelCalls) {
-      let cArgs: Record<string, unknown> = {};
-      try {
-        cArgs = c.arguments ? JSON.parse(c.arguments) : {};
-      } catch {
-        cArgs = {};
+      const parsed = c.arguments ? parseLenientJson(c.arguments) : { ok: true, value: {} };
+      if (!parsed.ok || !parsed.value || typeof parsed.value !== "object" || Array.isArray(parsed.value)) {
+        continue;
       }
+      const cArgs = parsed.value as Record<string, unknown>;
       const handler = parallelHandlers.get(c.name);
       const input = { ...results, c, cArgs, parallelTasks, seenImageSavePaths, toolTurn, mcpBindingMap };
       if (handler && (!handler.local || canUseLocalFs)) {
         handler.run(input);
-      } else if (mcpBindingMap.has(c.name) && READONLY_MCP_TOOL_RE.test(c.name)) {
-        scheduleMcp(input);
+      } else if (isBindingReadOnlyMcp(c.name)) {
+        scheduleMcp({ ...input, seenMcpKeys });
       }
     }
     if (parallelTasks.length >= 2) {

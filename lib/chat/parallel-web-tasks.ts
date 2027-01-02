@@ -1,4 +1,10 @@
 import { isOneOf } from "@/lib/chat/tools/arguments";
+import {
+  buildMcpCallCacheKey,
+  getCrossTurnMcpAuthBlock,
+  isReadOnlyMcpToolName,
+  normalizeAndValidateMcpArgs,
+} from "@/lib/chat/tools/mcp-tools";
 import { runWebSearch, scrapeWebUrl, type VaneSearchSource } from "@/lib/web-tools";
 import { generateVisualAsset } from "@/lib/web-preview";
 import { callMcpServerTool } from "@/lib/mcp-client";
@@ -68,16 +74,39 @@ export function scheduleGenerateImage(context: ParallelToolInput) {
   }
 }
 
-export function scheduleMcp(context: ParallelToolInput) {
-  const { c, cArgs, parallelTasks, mcpBindingMap, preExecutedMcp } = context;
+export function scheduleMcp(
+  context: ParallelToolInput & { seenMcpKeys?: Set<string> }
+) {
+  const { c, cArgs, parallelTasks, mcpBindingMap, preExecutedMcp, toolTurn, seenMcpKeys } = context;
   const binding = mcpBindingMap.get(c.name)!;
+  if (
+    toolTurn.mcpAuthBlockedServers?.has(binding.server.id) ||
+    getCrossTurnMcpAuthBlock(binding.server.id)
+  ) {
+    return;
+  }
+  const checked = normalizeAndValidateMcpArgs(
+    binding.tool.name,
+    cArgs,
+    binding.tool.inputSchema as Record<string, unknown> | undefined
+  );
+  if (checked.error) {
+    return;
+  }
+  if (isReadOnlyMcpToolName(binding.tool.name)) {
+    const key = buildMcpCallCacheKey(binding.server.id, binding.tool.name, checked.args);
+    if (toolTurn.mcpCallCache?.has(key) || seenMcpKeys?.has(key)) {
+      return;
+    }
+    seenMcpKeys?.add(key);
+  }
   parallelTasks.push(async () => {
     preExecutedMcp.set(
       c.id,
       await callMcpServerTool(
         binding.server,
         binding.tool.name,
-        cArgs,
+        checked.args,
         binding.tool.inputSchema
       )
     );

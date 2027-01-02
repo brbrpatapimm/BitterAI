@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-vb-set-ai-overlay"
+description = "Enables the vb_set_ai_overlay command without any pre-configured scope."
+commands.allow = ["vb_set_ai_overlay"]
+
+[[permission]]
+identifier = "deny-vb-set-ai-overlay"
+description = "Denies the vb_set_ai_overlay command without any pre-configured scope."
+commands.deny = ["vb_set_ai_overlay"]

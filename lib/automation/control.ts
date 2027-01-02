@@ -3,6 +3,7 @@ import "server-only";
 import {
   cdpInspectDom,
   enableBrowserBackgroundControl,
+  getActiveBrowserCdpPort,
   getCdpStatus,
 } from "@/lib/browser-cdp";
 import { clampDurationMs, clampScrollAmount } from "@/lib/mouse-control";
@@ -50,7 +51,7 @@ export async function inspectAppUi(
   }
 
   if (isBrowserTarget(app) || tabMatch) {
-    const cdp = await getCdpStatus();
+    const cdp = await getCdpStatus(getActiveBrowserCdpPort());
     if (cdp.connected) {
       const domRes = await cdpInspectDom(search, tabMatch || app, Math.max(maxElements, 55));
       if (domRes.ok) {
@@ -103,13 +104,14 @@ async function handleEnableCdp(params: ControlAppParams): Promise<ControlAppResu
 }
 
 async function handleListTabs(params: ControlAppParams): Promise<ControlAppResult> {
-  const st = await getCdpStatus();
+  const activePort = getActiveBrowserCdpPort();
+  const st = await getCdpStatus(activePort);
   if (st.connected) {
     return {
       ok: true,
       method: "cdp_list_tabs",
       app: st.browser,
-      detail: `Connected to ${st.browser} via Background CDP (${st.tabCount} open tabs)`,
+      detail: `Connected to ${st.browser} via Background CDP port ${activePort} (${st.tabCount} open tabs)`,
       tabs: st.tabs,
     };
   }
@@ -121,7 +123,7 @@ async function handleListTabs(params: ControlAppParams): Promise<ControlAppResul
     ok: false,
     method: "cdp_list_tabs",
     error:
-      "Browser Background Control (CDP port 9222) is not enabled and no Chromium browser window tabs could be read via UIAutomation. Open Brave/Chrome/Edge or call control_app(action='enable_browser_cdp', app='brave').",
+      `Browser Background Control (CDP port ${activePort}) is not enabled and no Chromium browser window tabs could be read via UIAutomation. Open Brave/Chrome/Edge, sync a browser in the Virtual Browser panel, or call control_app(action='enable_browser_cdp', app='brave').`,
   };
 }
 

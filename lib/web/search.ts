@@ -1,6 +1,6 @@
 import "server-only";
 import type { VaneSearchSource, WebSearchResult } from "./types";
-import { fuseVaneSearchResults, isResultSetRelevant } from "./relevance";
+import { fuseVaneSearchResults, isResultSetRelevant, rerankHybridSearchResults } from "./relevance";
 import { searchPrimaryWebEngines } from "./engines-primary";
 import {
   searchDuckDuckGoHtml,
@@ -95,7 +95,7 @@ async function runSourceTargetedSearch(
     return null;
   }
 
-  const fused = fuseVaneSearchResults(batches, limit);
+  const fused = rerankHybridSearchResults(cleanQuery, fuseVaneSearchResults(batches, limit * 2), limit);
   return fused.length > 0 ? fused : null;
 }
 
@@ -127,7 +127,10 @@ export async function runWebSearch(
     if (primary.length > 0 && isResultSetRelevant(cleanQuery, primary)) {
       batches.push(primary);
       if (source === "web" || batches.length >= 2 || primary.length >= Math.min(limit, 5)) {
-        return { query: cleanQuery, results: fuseVaneSearchResults(batches, limit) };
+        return {
+          query: cleanQuery,
+          results: rerankHybridSearchResults(cleanQuery, fuseVaneSearchResults(batches, limit * 2), limit),
+        };
       }
     }
   } catch {
@@ -151,7 +154,7 @@ export async function runWebSearch(
   pushFulfilled(batches, gnewsRes, cleanQuery);
   pushFulfilled(batches, wikiRes, cleanQuery);
 
-  const fused = fuseVaneSearchResults(batches, limit);
+  const fused = rerankHybridSearchResults(cleanQuery, fuseVaneSearchResults(batches, limit * 2), limit);
   if (fused.length > 0) {
     return { query: cleanQuery, results: fused };
   }

@@ -14,8 +14,11 @@ import {
   cdpSearchYouTube,
   cdpTypeText,
   cdpWhatsAppSend,
+  getActiveBrowserCdpPort,
   getCdpStatus,
+  ISOLATED_CDP_PORT,
 } from "@/lib/browser-cdp";
+import { getLiveMirrorInternalState } from "@/lib/browser/live-mirror-state";
 import type { ControlAppParams, ControlAppResult } from "./types";
 
 const CDP_REQUIRED_ACTIONS = new Set<ControlAppParams["action"]>([
@@ -206,14 +209,28 @@ async function dispatchCdpDirectAction(
 export async function dispatchCdpControlAction(
   params: ControlAppParams
 ): Promise<ControlAppResult | null> {
-  const cdp = await getCdpStatus();
+  let activePort = getActiveBrowserCdpPort();
+  let cdp = await getCdpStatus(activePort);
+  if (!cdp.connected && activePort !== ISOLATED_CDP_PORT) {
+    const builtInCdp = await getCdpStatus(ISOLATED_CDP_PORT, true);
+    if (builtInCdp.connected) {
+      const st = getLiveMirrorInternalState();
+      st.explicitlyDisconnected = false;
+      st.mode = "isolated";
+      st.port = ISOLATED_CDP_PORT;
+      st.browserId = "isolated";
+      st.browserName = "Bitter Browser";
+      activePort = ISOLATED_CDP_PORT;
+      cdp = builtInCdp;
+    }
+  }
   if (!cdp.connected) {
     if (CDP_REQUIRED_ACTIONS.has(params.action)) {
       return {
         ok: false,
         method: `cdp_${params.action}`,
         error:
-          "Browser Background Control (CDP port 9222) is not active yet. Call control_app(action='enable_browser_cdp', app='brave') or ask the user to enable CDP via QuestionDock first!",
+          `Browser Background Control (CDP port ${activePort}) is not active yet. Call control_app(action='enable_browser_cdp', app='brave') or sync a browser in the Virtual Browser panel first.`,
       };
     }
     return null;

@@ -29,7 +29,7 @@ export function MessageFeed({ props, scroll, children }: {
         />
       }
     >
-      <div className="mx-auto flex w-full max-w-[680px] min-w-0 flex-col gap-6 py-8 pr-10 pl-6">
+      <div className="mx-auto flex w-full max-w-[680px] min-w-0 flex-col gap-6 py-8 pr-6 pl-10">
 
         {children}
 

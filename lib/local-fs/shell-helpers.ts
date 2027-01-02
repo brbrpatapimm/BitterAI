@@ -1,8 +1,11 @@
 import "server-only";
 import { spawnSync } from "node:child_process";
 
+export const EXTRA_HEAVY_BUILD_TIMEOUT_RE =
+  /\b(?:(?:npx\s+(?:--yes\s+)?)?next\s+build|(?:npm|pnpm|yarn|bun)\s+run\s+tauri(?::build)?|tauri\s+build|cargo\s+build\s+--release)\b/i;
+
 export const HEAVY_COMMAND_TIMEOUT_RE =
-  /\b(?:(?:npm|pnpm|yarn|bun)\s+(?:install|i|ci|add|create|update|upgrade|run\s+(?:build|test|tauri(?::build)?))|npx\s+(?:--yes\s+)?(?:create-|shadcn|next\s+build|vite\s+build|vitest|jest|tsc|tauri)|(?:pip|pip3|uv)\s+(?:install|sync|add)|python\s+-m\s+pip\s+install|cargo\s+(?:build|test|check|run|install)|next\s+build|vite\s+build|pytest|git\s+clone|winget\s+install|choco\s+install)\b/i;
+  /\b(?:(?:npm|pnpm|yarn|bun)\s+(?:install|i|ci|add|create|update|upgrade|test|run\s+(?:build|test|tauri(?::build)?))|npx\s+(?:--yes\s+)?(?:create-|shadcn|next\s+build|vite\s+build|vitest|jest|tsc|tauri)|(?:pip|pip3|uv)\s+(?:install|sync|add)|python\s+-m\s+pip\s+install|cargo\s+(?:build|test|check|run|install)|next\s+build|vite\s+build|pytest|git\s+clone|winget\s+install|choco\s+install)\b/i;
 
 export const SLOW_GIT_HISTORY_RE =
   /\bgit\b(?:\s+-c\s+\S+)*\s+(?:log\b[\s\S]*(?:\s-[SGL]\b|--pickaxe-all)|blame\b)/i;
@@ -100,6 +103,7 @@ export function resolveAdaptiveCommandTimeoutMs(
     return Math.min(300_000, Math.max(5_000, Math.floor(explicitTimeoutMs)));
   }
   if (SLOW_GIT_HISTORY_RE.test(command)) return 12_000;
+  if (EXTRA_HEAVY_BUILD_TIMEOUT_RE.test(command)) return 270_000;
   return HEAVY_COMMAND_TIMEOUT_RE.test(command) ? 180_000 : 45_000;
 }
 
@@ -161,7 +165,7 @@ export function killCommandProcessTree(
       const reapCmd = `Get-CimInstance Win32_Process -Filter 'ParentProcessId = ${pid}' -ErrorAction SilentlyContinue | ForEach-Object { & taskkill /PID $_.ProcessId /T /F 2>$null | Out-Null }`;
       spawnSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", reapCmd], {
         windowsHide: true,
-        timeout: 4000,
+        timeout: 1800,
       });
     } catch {
       // Best-effort scoped orphan reap

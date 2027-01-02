@@ -34,6 +34,7 @@ export interface ControlAppParams {
   action:
     | "list_apps"
     | "list_tabs"
+    | "open_virtual_browser"
     | "enable_browser_cdp"
     | "navigate_url"
     | "search_youtube"
@@ -106,6 +107,8 @@ export interface ControlAppParams {
   formTitle?: string;
   formDescription?: string;
   questions?: GoogleFormQuestionInput[];
+  /** Populated by param parser when caller passed an unsupported or missing action. */
+  invalidAction?: string;
 }
 
 export interface ControlAppResult {

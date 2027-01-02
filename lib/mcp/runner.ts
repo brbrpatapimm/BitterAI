@@ -3,6 +3,7 @@ import { readMcpServers, type McpServerConfig } from "@/lib/mcp-store";
 import { reportSwallowedError } from "@/lib/metrics/swallowed-errors";
 import { runHttpMcpSequence } from "./http-transport";
 import { getMcpCacheGeneration, inspectInFlight, toolsCache } from "./state";
+import { clearCrossTurnMcpAuthBlock } from "./tool-guards";
 import { runStdioMcpSequence } from "./stdio-transport";
 import {
   appendMcpLog,
@@ -62,6 +63,7 @@ export async function inspectMcpServer(server: McpServerConfig, forceRefresh = f
       if (getMcpCacheGeneration(server.id) === startGen) {
         toolsCache.set(server.id, { result, fetchedAt: Date.now() });
       }
+      clearCrossTurnMcpAuthBlock(server.id);
       appendMcpLog("INFO", server.id, `Connected (${server.transport}) in ${result.latencyMs}ms · ${tools.length} tools`);
       return result;
     } catch (err) {

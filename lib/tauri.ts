@@ -8,6 +8,12 @@ type TauriGlobal = {
         args?: Record<string, unknown>
       ) => Promise<T>;
     };
+    event?: {
+      listen?: <T = unknown>(
+        event: string,
+        handler: (event: { payload: T }) => void
+      ) => Promise<() => void>;
+    };
   };
   __TAURI_INTERNALS__?: {
     invoke?: <T = unknown>(
@@ -43,6 +49,22 @@ export async function invokeTauri<T = unknown>(
     return await w.__TAURI_INTERNALS__.invoke<T>(cmd, args);
   }
   throw new Error("Tauri IPC is not available");
+}
+
+export async function listenTauriEvent<T = unknown>(
+  eventName: string,
+  handler: (payload: T) => void
+): Promise<() => void> {
+  if (typeof window === "undefined") return () => {};
+  const w = window as unknown as TauriGlobal;
+  if (typeof w.__TAURI__?.event?.listen === "function") {
+    try {
+      return await w.__TAURI__.event.listen<T>(eventName, (ev) => handler(ev.payload));
+    } catch {
+      return () => {};
+    }
+  }
+  return () => {};
 }
 
 export async function windowMinimize(): Promise<void> {

@@ -2,7 +2,6 @@
 
 import { Globe, Loader2, PanelLeft, PanelRight, RotateCcw, Search, Settings } from "lucide-react";
 import { motion } from "motion/react";
-import { BrowserBrandLogo } from "@/components/app/virtual-browser/browser-logos";
 import type { VirtualBrowserBadgeState } from "@/components/app/virtual-browser/types";
 import { DesktopWindowControls } from "@/components/desktop-window-controls";
 import { Logo } from "@/components/logo";
@@ -126,21 +125,14 @@ export function WorkspaceTitlebar({
             variant={browserOpen ? "secondary" : "ghost"}
             size="sm"
             onClick={onToggleBrowser}
-            title={
-              browserBadge?.connected && browserBadge.browserName
-                ? `Virtual Browser (${browserBadge.browserName})`
-                : "Virtual Browser"
-            }
+            title="Virtual Browser"
             className="h-7 gap-1.5 px-2.5 text-xs"
           >
-            {browserBadge?.connected && browserBadge.browserId ? (
-              <BrowserBrandLogo browserId={browserBadge.browserId} size={13} className="shrink-0" />
-            ) : (
-              <Globe className="size-3.5 stroke-[1.6]" />
+            <Globe className="size-3.5 shrink-0 stroke-[1.6]" />
+            <span>Browser</span>
+            {browserBadge?.aiActive && (
+              <span className="size-1.5 rounded-full bg-blue-400" />
             )}
-            <span className="max-w-[84px] truncate">
-              {browserBadge?.connected && browserBadge.browserName ? browserBadge.browserName : "Browser"}
-            </span>
           </Button>
         )}
 

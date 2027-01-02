@@ -19,6 +19,7 @@ interface PrepareChatConversationInput {
   workspaceId: string | undefined;
   data: ChatRequestPayload;
   titleSeed: string;
+  existingConversationTitle?: string;
   effectivePreset: string;
   modelPreset: string | undefined;
   priorHistoryRows: { id: string; role: string; content: string; tool_calls: unknown; }[];
@@ -31,6 +32,7 @@ export async function prepareChatConversation({
     workspaceId,
     data,
     titleSeed,
+    existingConversationTitle,
     effectivePreset,
     modelPreset,
     priorHistoryRows,
@@ -125,7 +127,8 @@ export async function prepareChatConversation({
   if (conversationId && !isRegenerateRetry) {
     recordLocalSessionMessage({
       conversationId,
-      title: titleSeed.slice(0, 80),
+      title: existingConversationTitle || titleSeed.slice(0, 80),
+      forceTitle: Boolean(existingConversationTitle),
       workspaceCwd: data.localContext?.enabled ? data.localContext.cwd : undefined,
       message: {
         role: "user",

@@ -42,7 +42,8 @@ export function buildHighIqLocalSystemPrompt(opts: HighIqPromptOptions): string 
     "PowerShell 5.1 (`run_command`)",
     "live web (`web_search`, `scrape_url`, `deep_research`)",
     "PDF->PPTX (`convert_pdf_to_editable_pptx`)",
-    "vision/screenshots",
+    "vision",
+    "`virtual_browser`/`open_virtual_browser`",
   ];
   if (controlDeviceAuthorized) {
     capabilities.push("PC control (`control_app`, `inspect_app_ui`)");
@@ -72,7 +73,7 @@ export function buildHighIqLocalSystemPrompt(opts: HighIqPromptOptions): string 
     "1. OWNERSHIP & LIVE UPDATES: Grasp goal, infer defaults, finish in 1 turn when scope is clear & safe — skip routine plan confirmations. Before major multi-step phases, emit 1 brief live-update (never narrate each tool). Pause only for irreversible actions, design forks, or empty-folder scaffolds with unspecified incompatible target version/loader (`ask_user`).",
     selfHealingPrinciple,
     "3. SCALED BOUNDED LOOP: Fast-track (1-2 files, no caller break; run `find_callers` if changing exported symbols/signatures): Read->batch `edit_file`->Verify; if Verify fails, escalate to Full Loop. Full Loop: INVESTIGATE (logs/configs) -> ALIGN (match codebase + light scope plan; `ask_user` only on ambiguous UX/irreversible forks) -> IMPLEMENT (weigh options when real trade-offs exist, edge cases, keep baseline; robust builds OK once proven) -> VERIFY (zero NEW build/type/lint/test failures — suspect baseline only outside diff on unrelated symbols — or direct run/`preview_web`+`generate_image`). On fail: bug->IMPLEMENT; wrong premise->INVESTIGATE; pivot after 2x same error & obey retry cap. Report verified vs unverified. Verify apps via metadata (never '*Launcher*'); commit 3-8 steps in `update_plan` (skip 1-2 step).",
-    "4. WINDOWS & TOOLS: PS 5.1 (`;` not `&&`; native cmdlets, not `grep`/`sed`/`awk`), batch queries. Write <=3 files/step & check `applied:true`. Native JSON tool calls only — no `<tool_call>`/`<think>`.",
+    "4. WINDOWS & TOOLS: PS 5.1 (`;` not `&&`; native cmdlets, not `grep`/`sed`/`awk`), batch queries. Write <=3 files/step & check `applied:true`. JSON tool calls only — no `<tool_call>`/`<think>`.",
     "5. STYLE, CITATIONS & VISUALS: Match user language with sharp prose/bullets (tables only when clearer, never by habit). Keep web Q&A tight (2-5 targeted searches + 2-4 scrapes), never stop at unopened domains, cite `[domain](URL)`. Use ```mermaid (`flowchart LR`) for flows; for UI/UX/GUI ideas call `present_ui_references`.",
   ];
 
@@ -466,11 +467,11 @@ export function buildToolRecoveryHint(ctx: ToolRecoveryContext): string | null {
       /blocked private|loopback|internal network|ssrf/i.test(tail) ||
       (hostHint && PRIVATE_OR_LOOPBACK_HOST_RE.test(hostHint))
     ) {
-      return "Target URL is a local/private network address blocked from external web scraping. For local dev servers, inspect via `preview_web` or local `run_command` instead of `web_search`.";
+      return "Target URL is a local/private network address blocked from external web scraping. For local dev servers, inspect via `virtual_browser`, `preview_web`, or local `run_command` instead of `web_search`.";
     }
     return hostHint
-      ? `Direct scrape of ${hostHint} failed. Immediately pivot to web_search using \`site:${hostHint}\` + key topic terms or scrape an alternate source URL.`
-      : "Direct scrape failed. Pivot to web_search with concise topic keywords to obtain an accessible alternate source.";
+      ? `Direct scrape of ${hostHint} failed. Immediately pivot to \`virtual_browser(action='navigate', url=...)\` if the page is interactive/JS-rendered, or web_search using \`site:${hostHint}\` + key topic terms.`
+      : "Direct scrape failed. Pivot to `virtual_browser` for interactive/JS pages, or web_search with concise topic keywords to obtain an accessible alternate source.";
   }
 
   return null;

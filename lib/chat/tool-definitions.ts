@@ -13,6 +13,7 @@ import {
 import {
   WEB_SEARCH_TOOL,
   SCRAPE_URL_TOOL,
+  CRAWL_SITE_TOOL,
   REVERSE_IMAGE_SEARCH_TOOL,
   CONVERT_PDF_TO_PPTX_TOOL,
   INSPECT_VIDEO_TOOL,
@@ -77,6 +78,7 @@ const READ_ONLY_TOOL_NAMES = new Set([
   "lsp_diagnostics",
   "web_search",
   "scrape_url",
+  "crawl_site",
   "deep_research",
   "reverse_image_search",
   "inspect_image",
@@ -84,6 +86,7 @@ const READ_ONLY_TOOL_NAMES = new Set([
   "capture_screenshot",
   "inspect_app_ui",
   "get_screen_activity",
+  "open_virtual_browser",
   "session_search",
   "load_skill",
   "read_skill",
@@ -117,7 +120,7 @@ export function getToolMetadata(name: string): ToolMetadata {
   const category: ToolMetadata["category"] =
     controlsDesktop ? "desktop"
     : name === "run_command" || name === "run_verification" || name === "git_action" || name === "start_dev_server" || name === "stop_dev_server" ? "shell"
-    : name === "web_search" || name === "scrape_url" || name === "deep_research" || name === "reverse_image_search" ? "web"
+    : name === "web_search" || name === "scrape_url" || name === "crawl_site" || name === "deep_research" || name === "reverse_image_search" ? "web"
     : name === "inspect_image" || name === "inspect_video" || name === "preview_web" || name === "compare_images" || name === "generate_image" ? "vision"
     : name === "manage_memory" || name === "session_search" || name === "distill_skill" || name === "load_skill" ? "memory"
     : name === "update_plan" || name === "ask_user" || name === "present_plan" ? "plan"
@@ -228,6 +231,7 @@ export function buildAgentTools(
       SCHEDULE_AUTOMATION_TOOL,
       WEB_SEARCH_TOOL,
       SCRAPE_URL_TOOL,
+      CRAWL_SITE_TOOL,
       REVERSE_IMAGE_SEARCH_TOOL,
       CONVERT_PDF_TO_PPTX_TOOL,
       INSPECT_VIDEO_TOOL,
@@ -268,6 +272,7 @@ export function buildAgentTools(
     SCHEDULE_AUTOMATION_TOOL,
     WEB_SEARCH_TOOL,
     SCRAPE_URL_TOOL,
+    CRAWL_SITE_TOOL,
     REVERSE_IMAGE_SEARCH_TOOL,
     SESSION_SEARCH_TOOL,
     ...(autoMemoryEnabled

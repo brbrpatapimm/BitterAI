@@ -62,6 +62,10 @@ export interface ActiveAcpTurnSession {
   lastUsedAt: number;
   busy: boolean;
   lastResponseControls?: string;
+  /** Number of cross-turn user prompts reused on this warm CLI thread before rotating fresh. */
+  crossTurnReuseCount?: number;
+  /** Cumulative tool/step dispatches sent on this warm CLI thread. */
+  cumulativeStepsCount?: number;
 }
 
 export interface AgyAcpDaemonState {

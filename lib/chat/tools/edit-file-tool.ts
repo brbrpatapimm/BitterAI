@@ -93,7 +93,7 @@ export async function handleBatchEditFiles(
       invalidateTurnVerification(toolTurn);
       fileReadDedupCache.invalidateAll();
       for (const p of res.appliedFiles) {
-        invalidateDiagnosticsCache(toolTurn.currentLocalCwd, p);
+        invalidateDiagnosticsCache(p, toolTurn.currentLocalCwd);
         reindexFileInCodeGraph(toolTurn.currentLocalCwd, p);
       }
     } else {
@@ -159,10 +159,12 @@ export async function handleBatchEditFiles(
   });
 
   if (res.ok && res.applied.length > 0) {
+    toolTurn.hadFileEdits = true;
     invalidateTurnVerification(toolTurn);
     fileReadDedupCache.invalidateAll();
     for (const p of res.applied) {
-      invalidateDiagnosticsCache(toolTurn.currentLocalCwd, p);
+      invalidateDiagnosticsCache(p, toolTurn.currentLocalCwd);
+      reindexFileInCodeGraph(toolTurn.currentLocalCwd, p);
     }
   } else {
     recordToolEditFailure(

@@ -61,6 +61,10 @@ const CONTROL_APP_ACTION_FORMATTERS: Record<string, (args: Record<string, unknow
     title: args.search ? `Find installed apps matching "${clip(args.search, 22)}"` : "List installed & running apps",
   }),
   list_tabs: (_, appLabel) => ({ groupKey: "browser_tabs", title: `List open ${appLabel} tabs` }),
+  open_virtual_browser: () => ({
+    groupKey: "virtual_browser",
+    title: "Open Virtual Browser panel",
+  }),
   enable_browser_cdp: (_, appLabel) => ({
     groupKey: "browser_cdp_enable",
     title: `Enable Background Control for ${appLabel}`,
@@ -225,6 +229,7 @@ const TOOL_STEP_FORMATTERS: Record<string, StepFormatter> = {
   compare_screenshots: () => ({ groupKey: "visual_diff", title: "Compare Before/After visual diff" }),
   inspect_image: (a) => ({ groupKey: "inspect_image", title: `Analyze image ${shortFile(a.path)}` }),
   get_screen_activity: () => ({ groupKey: "screen_activity", title: "Inspect active desktop windows" }),
+  open_virtual_browser: () => ({ groupKey: "virtual_browser", title: "Open Virtual Browser panel" }),
   inspect_app_ui: (a) => ({
     groupKey: `app_ui:${clip(a.app, 18)}`,
     title: a.app ? `Inspect ${clip(a.app, 22)} UI` : "Inspect desktop app UI",

@@ -180,7 +180,10 @@ function RightPanelTabContent(params: {
     case "browser":
       return (
         <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
-          <VirtualBrowserPanel isDesktop={props.isDesktop} />
+          <VirtualBrowserPanel
+            isDesktop={props.isDesktop}
+            obstructed={props.browserObstructed}
+          />
         </div>
       );
     case "preview":
@@ -370,7 +373,7 @@ export const RightPanel = React.memo(function RightPanel(props: RightPanelProps)
 
         <motion.div
           key={`${activeTab}:${activeDocId ?? ""}`}
-          initial={{ opacity: 0, x: activeTab === "overview" ? -8 : 10 }}
+          initial={{ opacity: 0, x: activeTab === "browser" ? 0 : activeTab === "overview" ? -8 : 10 }}
           animate={{ opacity: 1, x: 0 }}
           transition={{ type: "spring", stiffness: 420, damping: 34, mass: 0.8 }}
           style={{ willChange: "transform, opacity" }}

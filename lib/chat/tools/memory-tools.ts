@@ -157,12 +157,25 @@ export function handleManageMemory(context: ToolExecutionContext): ToolExecution
   const action: "add" | "replace" | "remove" =
     actionRaw === "replace" || actionRaw === "remove" ? actionRaw : "add";
   const target: "memory" | "user" = args.target === "user" ? "user" : "memory";
+  const rawContent =
+    readOptionalString(args.content) ??
+    readOptionalString(args.fact) ??
+    readOptionalString(args.memory) ??
+    readOptionalString(args.note) ??
+    readOptionalString(args.text) ??
+    readOptionalString(args.entry) ??
+    readOptionalString(args.value);
+  const rawOldText =
+    readOptionalString(args.old_text) ??
+    readOptionalString(args.oldText) ??
+    readOptionalString(args.old) ??
+    readOptionalString(args.previous);
   const res = agentPrefs.autoMemoryEnabled
     ? manageMemoryEntry({
         action,
         target,
-        content: readOptionalString(args.content),
-        oldText: readOptionalString(args.old_text),
+        content: rawContent,
+        oldText: rawOldText,
       })
     : {
         ok: false,

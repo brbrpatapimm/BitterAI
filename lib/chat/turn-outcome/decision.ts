@@ -79,6 +79,7 @@ export function classifyTurnTaskKind(input: {
   hadShellFileMutation?: boolean;
   hadVerification?: boolean;
   hadUiReferences?: boolean;
+  hadVirtualBrowserAction?: boolean;
 }): TurnTaskKind {
   if (input.isPlanMode || input.turnMode === "plan") return "plan";
   if (input.hadFileEdits || input.hadEditAttempt || input.hadShellFileMutation) return "edit";
@@ -91,9 +92,19 @@ export function classifyTurnTaskKind(input: {
       /\b(?:buatkan|bikin(?:kan)?|make|create|write|give\s+me)\s+(?:a\s+|an\s+|the\s+|saya\s+|aku\s+|kita\s+)?(?:\d+\s+)?(?:list|daftar|ringkasan|summary|tabel|table|rangkuman|opsi|options|saran|suggestions|rekomendasi|recommendations|analisa|analisis|analysis|perbandingan|comparison|referensi|references?|mockup|mockups?|konsep|concepts?|variasi|variations?|preview|wireframe|contoh|examples?)(?:\s+ui\/ux|\s+nya|\s+saja|\s+dulu|\s+lagi)?\b(?![^.?!\n]*\.[a-z0-9]{1,8}\b)/gi,
       ""
     );
-  const targetsConcreteFile = /\b[\w./-]+\.[a-z0-9]{1,8}\b/i.test(msg);
+  const msgWithoutWebTokens = msg
+    .replace(/https?:\/\/\S+/gi, " ")
+    .replace(/\b[\w.+-]+@[\w.-]+\.[a-z]{2,}\b/gi, " ")
+    .replace(/\b\d{1,3}(?:\.\d{1,3}){3}(?::\d+)?\b/g, " ");
+  const targetsConcreteFile =
+    /\b[\w./-]+\.(?:tsx?|jsx?|mjs|cjs|py|rs|go|java|kt|cpp|c|h|hpp|cs|rb|php|swift|json|ya?ml|toml|css|scss|less|md|mdx|sql|sh|ps1|bat|env|txt|xml|vue|svelte|luau?)\b/i.test(
+      msgWithoutWebTokens
+    );
   if (input.hadUiReferences && !(EDIT_REQUEST_RE.test(msgForEditIntent) && targetsConcreteFile)) {
     return "plan";
+  }
+  if (input.hadVirtualBrowserAction && !targetsConcreteFile) {
+    return "analysis";
   }
   const proseForQuestionCheck = msg
     .replace(/```[\s\S]*?```/g, " ")
@@ -344,6 +355,16 @@ function evaluateCompletionOutcome(
       status: "completed_unverified", normal: true, queueAction: "continue",
       pauseReason: null, pauseDetail: null,
       summary: applied > 0 ? `${applied} file(s) modified (unverified: ${reason})` : `Verification unverified: ${reason}`,
+    });
+  }
+  if (signals.unverifiedReason && !isFreshVerificationPass(verification)) {
+    return makeOutcome(meta, {
+      status: "completed_unverified",
+      normal: true,
+      queueAction: "continue",
+      pauseReason: null,
+      pauseDetail: null,
+      summary: signals.unverifiedReason,
     });
   }
   const summary = applied > 0

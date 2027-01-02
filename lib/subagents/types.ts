@@ -88,6 +88,7 @@ export interface PersistedSubagentSession {
   agentProfileId?: string;
   ownerId?: string;
   workforceDataDir?: string;
+  taintSources?: string[];
 }
 
 export interface RunSubagentOptions {
@@ -108,6 +109,8 @@ export interface RunSubagentOptions {
   contextWindowByModel?: ReadonlyMap<string, number>;
   teamBudget?: import("./team-budget").TeamBudgetLedger;
   reservationId?: string;
+  usageContext?: import("@/lib/metrics/usage-producer").UsageProducerContext;
+  initialTaintSources?: readonly string[];
   fileMap: Map<string, string>;
   signal: AbortSignal;
   checkpointId?: string;

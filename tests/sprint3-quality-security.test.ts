@@ -97,7 +97,8 @@ describe("Sprint 3 quality & security (P1-1, P1-5, P1-6, P2-2)", () => {
   it("P1-6: emits structured JSON fast_scout prompts, scales step budget 3->8, and allows up to 4 read-only API subagents", () => {
     expect(getProviderConcurrencyLimit("openai::gpt-5", { readOnly: true })).toBe(4);
     expect(getProviderConcurrencyLimit("openai::gpt-5", { readOnly: false })).toBe(2);
-    expect(getProviderConcurrencyLimit("antigravity::gemini-helium-high", { readOnly: true })).toBe(1);
+    expect(getProviderConcurrencyLimit("claude-cli::sonnet", { readOnly: true })).toBe(1);
+    expect(getProviderConcurrencyLimit("antigravity::gemini-helium-high", { readOnly: true })).toBe(3);
 
     expect(resolveScoutStepBudget(120)).toBe(3);
     expect(resolveScoutStepBudget(800)).toBeGreaterThan(3);

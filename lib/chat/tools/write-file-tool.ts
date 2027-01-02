@@ -130,6 +130,7 @@ export async function handleWriteFile(context: ToolExecutionContext): Promise<To
     let finalPath = rawPath;
     let originalContent = "";
     let writeError: string | null = null;
+    let unchanged = false;
 
     const normalizedWriteCheck = rawPath.replace(/\\/g, "/").toLowerCase();
     const isAntigravityBrainArtifact =
@@ -154,8 +155,13 @@ export async function handleWriteFile(context: ToolExecutionContext): Promise<To
         if (isExistingDir) {
           writeError = `Path '${finalPath}' is a directory, not a file. Specify a concrete filename inside it (e.g. '${path.join(finalPath, "script.lua")}').`;
         } else {
+          const fileExists = fs.existsSync(finalPath);
           const existing = readLocalFile(finalPath, toolTurn.currentLocalCwd);
           originalContent = existing.content ?? "";
+          if (fileExists && proposedContent === originalContent) {
+            unchanged = true;
+            return;
+          }
           const isScaffoldBoilerplate =
             /Get started by editing|nextjs\.org\/docs|create-next-app|Vite \+ React|Edit <code>src\/App/i.test(
               originalContent
@@ -169,6 +175,10 @@ export async function handleWriteFile(context: ToolExecutionContext): Promise<To
               });
           const normWriteKey = finalPath.toLowerCase();
           const priorWritesToPath = writeFileCountByPath.get(normWriteKey) ?? 0;
+          const isExplicitRewriteTurn =
+            /\b(?:rombak|redesign|redisign|rewrite|tulis\s+ulang|ganti\s+(?:total|seluruh|semua|design|desain|tampilan)|replace\s+entire|from\s+scratch|overhaul|streamline|perombakan)\b/i.test(
+              context.message || ""
+            );
           const fullRewriteCheck =
             isScaffoldBoilerplate || !overwriteCheck.allowed
               ? { allowed: true }
@@ -178,6 +188,7 @@ export async function handleWriteFile(context: ToolExecutionContext): Promise<To
                   proposedContent,
                   priorWritesToPath,
                   wasReadInTurn: fileTimeTracker.hasRead(finalPath),
+                  allowExplicitRewrite: isExplicitRewriteTurn,
                 });
           if (!overwriteCheck.allowed) {
             writeError =
@@ -203,33 +214,58 @@ export async function handleWriteFile(context: ToolExecutionContext): Promise<To
       try {
         finalPath = normalizeWorkspacePath(rawPath);
         originalContent = fileMap.get(finalPath) ?? "";
-        const overwriteCheck = validateDestructiveOverwrite({
-          targetPath: finalPath,
-          existingContent: originalContent,
-          proposedContent,
-        });
-        if (!overwriteCheck.allowed) {
-          writeError =
-            overwriteCheck.reason ??
-            "Destructive overwrite blocked; use edit_file for existing files.";
+        if (fileMap.has(finalPath) && originalContent === proposedContent) {
+          unchanged = true;
         } else {
-          await persistWorkspaceFile(
-            auth.db,
-            auth.userId,
-            activeWorkspaceId,
-            finalPath,
-            proposedContent
-          );
-          fileMap.set(finalPath, proposedContent);
+          const overwriteCheck = validateDestructiveOverwrite({
+            targetPath: finalPath,
+            existingContent: originalContent,
+            proposedContent,
+          });
+          if (!overwriteCheck.allowed) {
+            writeError =
+              overwriteCheck.reason ??
+              "Destructive overwrite blocked; use edit_file for existing files.";
+          } else {
+            await persistWorkspaceFile(
+              auth.db,
+              auth.userId,
+              activeWorkspaceId,
+              finalPath,
+              proposedContent
+            );
+            fileMap.set(finalPath, proposedContent);
+          }
         }
       } catch (err) {
         writeError = err instanceof Error ? err.message : "Failed to save file";
       }
     }
-    return { finalPath, originalContent, writeError };
+    return { finalPath, originalContent, writeError, unchanged };
   };
-  const { finalPath, originalContent, writeError } = await writeRequestedFile();
+  const { finalPath, originalContent, writeError, unchanged } = await writeRequestedFile();
   const publishWriteResult = async () => {
+    if (unchanged && !writeError) {
+      toolsUsed.push("write_file");
+      send("tool_call", {
+        id: call.id,
+        name: "write_file",
+        path: finalPath,
+        status: "ok",
+        blocked: false,
+      });
+      chatMessages.push({
+        role: "tool",
+        tool_call_id: call.id,
+        content: JSON.stringify({
+          applied: true,
+          unchanged: true,
+          path: finalPath,
+          note: "File already matches proposed content; no rewrite needed.",
+        }),
+      });
+      return;
+    }
     const proposal: FileProposal = {
       id: call.id,
       kind: "write_file",

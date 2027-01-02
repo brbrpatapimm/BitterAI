@@ -212,6 +212,35 @@ export function prepareUserContext({
           typeof a.dataUrl === "string" &&
           a.dataUrl.startsWith("data:image/")
       );
+      const imageManifestLines: string[] = [];
+      for (let idx = 0; idx < imageAttachments.length; idx++) {
+        const img = imageAttachments[idx];
+        let savedImgPath = "";
+        if (canUseLocalFs && img.dataUrl && img.dataUrl.includes(",")) {
+          try {
+            const b64 = img.dataUrl.slice(img.dataUrl.indexOf(",") + 1);
+            const buf = Buffer.from(b64, "base64");
+            if (buf.length > 0) {
+              savedImgPath = saveAttachmentToLocalCache(img.name, buf);
+            }
+          } catch {
+            // Non-fatal image cache mirror
+          }
+        }
+        const pathAttr = savedImgPath ? ` saved_path="${savedImgPath}"` : "";
+        imageManifestLines.push(
+          `  <image index="${idx + 1}" name="${img.name}" mime="${img.mimeType || "image/png"}"${pathAttr} />`
+        );
+      }
+      if (imageManifestLines.length > 0) {
+        fileContextBlocks.push(
+          [
+            `<attached_images count="${imageManifestLines.length}" note="All ${imageManifestLines.length} image(s) are visually attached directly in this turn in exact order (#1..#${imageManifestLines.length}). Inspect them directly — do NOT search %TEMP% or disk for these filenames. If you need to re-inspect one, call inspect_image with its saved_path or exact name.">`,
+            ...imageManifestLines,
+            "</attached_images>",
+          ].join("\n")
+        );
+      }
       const allVisualDataUrls = [
         ...imageAttachments.map((img) => img.dataUrl!),
         ...videoKeyframeDataUrls,
