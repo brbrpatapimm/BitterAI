@@ -114,8 +114,8 @@ export function createStreamConsumer({
           send("delta", { text: visibleChunk });
         }
 
-        // Live mid-stream guard: abort runaway self-talk monologue loops immediately
-        if (sanitizer.visibleText.length >= 180) {
+        // Live mid-stream guard: abort runaway self-talk or incrementing-counter degeneracy loops immediately
+        if (sanitizer.visibleText.length >= 120) {
           const loopCheck = detectMonologueLoop(sanitizer.visibleText);
           if (loopCheck.isLoop) {
             attempt.monologueLoopReason = loopCheck.reason || "monologue_loop";

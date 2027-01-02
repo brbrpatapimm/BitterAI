@@ -80,15 +80,15 @@ export async function handleCaptureScreenshot(context: ToolExecutionContext): Pr
           ? `${question}\n\n[BITTER COORDINATE GRID]\nReply ONLY in 4-8 crisp bullet lines (<=120 words): 1 line for current app/screen state, then exact clickable targets as '- <Label>: x_pct=<0-100>, y_pct=<0-100>' using the red dashed X (0-100 top) and cyan dashed Y (0-100 left) grid. Do NOT output raw pixel numbers and write NO essays.`
           : question;
 
-        // Fast path: Antigravity ACP models have native multimodal vision — attach screenshot
-        // directly into the next turn instead of burning 4-12s on a separate Vision LLM sub-call!
-        const isDirectAntigravityVision = Boolean(
-          (toolTurn.modelUsed || "").startsWith("antigravity::") && visionImageUrl
+        // Fast path: Antigravity ACP and Codex CLI app-server models have native multimodal vision —
+        // attach screenshot directly into the next turn instead of burning 4-60s on a separate Vision LLM sub-call!
+        const isDirectNativeVision = Boolean(
+          /^(?:antigravity|codex-cli)::/i.test(toolTurn.modelUsed || "") && visionImageUrl
         );
 
         let visualAnalysis = "";
         let visionErr = "";
-        if (isDirectAntigravityVision && visionImageUrl) {
+        if (isDirectNativeVision && visionImageUrl) {
           turnDirectVisionImages.push({
             label: snap.capturedTarget || snap.activeApp || "desktop",
             dataUrl: visionImageUrl,
@@ -96,9 +96,14 @@ export async function handleCaptureScreenshot(context: ToolExecutionContext): Pr
           visualAnalysis =
             "Screenshot image with 0-100% red X / cyan Y coordinate grid is attached directly to this turn. Inspect it directly and proceed immediately.";
         } else {
-          const visionCandidates = resolveVisionModelChain(effectivePreset, liveIds);
+          const visionCandidates = resolveVisionModelChain(effectivePreset, liveIds).slice(0, 3);
           const tryScreenshotVisionModels = async (imageUrl: string) => {
             for (const vModel of visionCandidates) {
+              if (request.signal.aborted) break;
+              const perModelController = new AbortController();
+              const onParentAbort = () => perModelController.abort();
+              request.signal.addEventListener("abort", onParentAbort, { once: true });
+              const timeoutId = setTimeout(() => perModelController.abort(), 14_000);
               try {
                 const { client: visionClient, upstreamModel: visionUpstreamModel } =
                   getClientForModel(vModel);
@@ -119,7 +124,7 @@ export async function handleCaptureScreenshot(context: ToolExecutionContext): Pr
                       },
                     ],
                   },
-                  { signal: request.signal }
+                  { signal: perModelController.signal }
                 );
                 const textOut = vResp.choices?.[0]?.message?.content?.trim() || "";
                 if (textOut) {
@@ -128,6 +133,13 @@ export async function handleCaptureScreenshot(context: ToolExecutionContext): Pr
                 }
               } catch (ve) {
                 visionErr = ve instanceof Error ? ve.message : "Vision request failed";
+                // Stop immediately if gateway reports no configured API keys to avoid multi-minute retry churn
+                if (/no candidate model has a configured|all models exhausted/i.test(visionErr)) {
+                  break;
+                }
+              } finally {
+                clearTimeout(timeoutId);
+                request.signal.removeEventListener("abort", onParentAbort);
               }
             }
           };

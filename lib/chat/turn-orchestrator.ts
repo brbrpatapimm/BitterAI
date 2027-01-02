@@ -29,6 +29,11 @@ import {
   stripGoalSentinels,
   type PersistedGoalState,
 } from "@/lib/chat/goal-mode";
+import {
+  hasGoalCancellationSentinel,
+  hasGoalCompletionSentinel,
+} from "@/lib/chat/goal-parser";
+import { GOAL_CANCELLED_SENTINEL, GOAL_COMPLETE_SENTINEL } from "@/lib/chat/goal-types";
 import { handleGoalControlCommand } from "@/lib/chat/goal-loop";
 import {
   markGoalRunActive,
@@ -146,19 +151,20 @@ export async function runChatTurn(
 
 
 
-    const maxTotalWebCallsForTurn = autoDeepResearch ? 28 : 12;
+    const loopMode = classifyLoopGuardMode(prepared.message, isPlanMode);
+    const maxTotalWebCallsForTurn = autoDeepResearch ? 28 : loopMode === "research" ? 20 : 14;
     const isGoalRun = Boolean(activeGoal);
     const loopBreaker = new ToolLoopBreaker(
       3,
-      isGoalRun ? 8 : 5,
+      isGoalRun ? 10 : 8,
       isGoalRun ? 6 : 4,
       6,
       8,
       isGoalRun ? 28 : 14,
       maxTotalWebCallsForTurn,
-      isGoalRun ? 10 : 6
+      isGoalRun ? 10 : 8
     );
-    loopBreaker.setMode(classifyLoopGuardMode(prepared.message, isPlanMode));
+    loopBreaker.setMode(loopMode);
     const stuckDetector = new SemanticStuckDetector();
     const computerUseGuard = new ComputerUseActionGuard();
     const fileTimeTracker = new FileTimeTracker();
@@ -300,6 +306,7 @@ export async function runChatTurn(
       turnProgress.stepsExecutedInRound = 0;
       turnProgress.toolCallsExecutedInRound = 0;
       turnProgress.lastStepText = "";
+      turnProgress.lastStepRawText = "";
       turnProgress.emittedInteractiveAskUser = false;
       turnProgress.emittedInteractivePlan = false;
       turnProgress.forceFinalWrapUp = false;
@@ -392,7 +399,14 @@ export async function runChatTurn(
         turnProgress.toolCallsExecutedInRound,
         toolsUsed.length - toolsCountBeforeRound
       );
-      const rawRoundOutput = turnProgress.lastStepText || toolTurn.assistantText;
+      const visibleRoundOutput = turnProgress.lastStepText || toolTurn.assistantText;
+      const rawStepForSentinel = turnProgress.lastStepRawText || visibleRoundOutput;
+      const sentinelSuffix = hasGoalCancellationSentinel(rawStepForSentinel)
+        ? `\n${GOAL_CANCELLED_SENTINEL}`
+        : hasGoalCompletionSentinel(rawStepForSentinel)
+          ? `\n${GOAL_COMPLETE_SENTINEL}`
+          : "";
+      const rawRoundOutput = `${stripGoalSentinels(visibleRoundOutput)}${sentinelSuffix}`.trim();
       const touchedPaths = collectedToolItems
         .filter(
           (item): item is import("@/lib/types").FileProposal =>

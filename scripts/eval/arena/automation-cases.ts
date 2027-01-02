@@ -127,6 +127,8 @@ export function buildAutomationCases({ tmpDataDir }: ArenaWorkspace): ArenaCase[
         det.recordAction("run_command", "pytest");
         det.recordAction("edit_file", "query.py");
         det.recordAction("run_command", "pytest");
+        det.recordAction("edit_file", "query.py");
+        det.recordAction("run_command", "pytest");
         const osc = det.checkOscillationOrReadLoop();
 
         const det2 = new SemanticStuckDetector();

@@ -70,15 +70,18 @@ export function scheduleWarmBrowserIdleShutdown(st: WarmPreviewBrowserState): vo
 }
 
 async function isWarmBrowserAlive(port: number): Promise<boolean> {
-  try {
-    const ctrl = new AbortController();
-    const t = setTimeout(() => ctrl.abort(), 900);
-    const res = await fetch(`http://127.0.0.1:${port}/json/version`, { signal: ctrl.signal });
-    clearTimeout(t);
-    return res.ok;
-  } catch {
-    return false;
+  for (const host of ["127.0.0.1", "[::1]"]) {
+    try {
+      const ctrl = new AbortController();
+      const t = setTimeout(() => ctrl.abort(), 900);
+      const res = await fetch(`http://${host}:${port}/json/version`, { signal: ctrl.signal });
+      clearTimeout(t);
+      if (res.ok) return true;
+    } catch {
+      // try alternate loopback family
+    }
   }
+  return false;
 }
 
 async function launchWarmBrowserProcess(
@@ -103,6 +106,7 @@ async function launchWarmBrowserProcess(
       "--disable-background-networking",
       "--mute-audio",
       `--remote-debugging-port=${port}`,
+      "--remote-debugging-address=127.0.0.1",
       `--user-data-dir=${profileDir}`,
       "about:blank",
     ],

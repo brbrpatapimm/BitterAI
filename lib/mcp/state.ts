@@ -1,4 +1,5 @@
 import "server-only";
+import { clearCrossTurnMcpAuthBlock } from "./tool-guards";
 import type { CachedToolsEntry, McpInspectionResult, PersistentStdioSession } from "./types";
 
 const gMcp = globalThis as unknown as {
@@ -55,6 +56,7 @@ if (!gMcp.__bitterMcpShutdownHooked) {
 
 export function invalidateMcpToolsCache(serverId?: string): void {
   bumpMcpCacheGeneration(serverId);
+  clearCrossTurnMcpAuthBlock(serverId);
   if (serverId) {
     toolsCache.delete(serverId);
     inspectInFlight.delete(serverId);

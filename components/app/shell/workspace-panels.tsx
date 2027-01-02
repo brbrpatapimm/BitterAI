@@ -80,10 +80,11 @@ export function WorkspacePanels({
       if (!panel) return false;
       try {
         const current = panel.getSize();
-        if (effectiveMode === "browser" && current < 58) {
-          panel.resize(showSidebar ? 60 : 66);
-        } else if (effectiveMode === "wide" && (current < 42 || current > 56)) {
-          panel.resize(46);
+        const targetBrowserSize = showSidebar ? 40 : 46;
+        if (effectiveMode === "browser" && (current < 36 || current > 48)) {
+          panel.resize(targetBrowserSize);
+        } else if (effectiveMode === "wide" && (current < 40 || current > 52)) {
+          panel.resize(44);
         } else if (effectiveMode === "compact" && current > 24) {
           panel.resize(22);
         }
@@ -103,9 +104,9 @@ export function WorkspacePanels({
 
   const sidebarBudget = showSidebar ? 19 : 0;
   const defaultEditorSize =
-    effectiveMode === "browser" ? (showSidebar ? 60 : 66) : effectiveMode === "wide" ? 46 : 22;
+    effectiveMode === "browser" ? (showSidebar ? 40 : 46) : effectiveMode === "wide" ? 44 : 22;
   const defaultMainSize = mountEditor
-    ? Math.max(20, 100 - sidebarBudget - defaultEditorSize)
+    ? Math.max(30, 100 - sidebarBudget - defaultEditorSize)
     : 100 - sidebarBudget;
 
   return (
@@ -144,7 +145,7 @@ export function WorkspacePanels({
           id="bitter-panel-main"
           order={2}
           defaultSize={defaultMainSize}
-          minSize={20}
+          minSize={30}
           className="h-full min-h-0 overflow-hidden"
         >
           {main}
@@ -161,8 +162,8 @@ export function WorkspacePanels({
               id="bitter-panel-editor"
               order={3}
               defaultSize={defaultEditorSize}
-              minSize={17}
-              maxSize={74}
+              minSize={20}
+              maxSize={64}
               data-floating-card="true"
               className="h-full min-h-0 overflow-hidden"
             >

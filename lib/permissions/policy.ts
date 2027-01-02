@@ -253,6 +253,7 @@ export function classifyToolRiskTier(
     name === "control_input" ||
     name === "control_media" ||
     name === "scrape_url" ||
+    name === "crawl_site" ||
     name === "web_search" ||
     name === "deep_research" ||
     name.startsWith("mcp_")

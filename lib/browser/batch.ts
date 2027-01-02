@@ -1,8 +1,11 @@
 import "server-only";
 
+import { pushCdpAiCursor } from "./ai-cursor-cdp";
 import { findAndScrollTargetInSession } from "./dom-actions";
+import { buildSmartScrollScript } from "./dom-input";
 import {
   getActiveBrowserCdpPort,
+  getLiveMirrorInternalState,
   isManualControlPaused,
   reportAiBrowserActivity,
 } from "./live-mirror-state";
@@ -24,13 +27,95 @@ interface BatchStepContext {
   logs: string[];
 }
 
+export function normalizeCdpBatchStep(raw: CdpBatchStep): CdpBatchStep {
+  const rec = raw as unknown as Record<string, unknown>;
+  const pickStr = (...vals: unknown[]): string | undefined => {
+    for (const v of vals) {
+      if (typeof v === "string" && v.trim()) return v;
+    }
+    return undefined;
+  };
+  const actionRaw = String(rec.action ?? "").trim().toLowerCase();
+  const action = (
+    actionRaw === "click_element"
+      ? "click"
+      : actionRaw === "type_text"
+        ? "type"
+        : actionRaw === "navigate_url" || actionRaw === "goto"
+          ? "navigate"
+          : actionRaw
+  ) as CdpBatchStep["action"];
+  const rawWait = rec.waitMs ?? rec.wait_ms ?? rec.timeout_ms ?? rec.timeoutMs;
+  const waitMs = typeof rawWait === "number" && Number.isFinite(rawWait) ? rawWait : undefined;
+  const rawIdx = rec.index ?? rec.element_index ?? rec.elementIndex;
+  const index =
+    typeof rawIdx === "number" && Number.isFinite(rawIdx)
+      ? rawIdx
+      : typeof rawIdx === "string" && /^\d+$/.test(rawIdx.trim())
+        ? Number(rawIdx.trim())
+        : undefined;
+  const rawClear = rec.clearFirst ?? rec.clear_first;
+  const rawEnter = rec.pressEnter ?? rec.press_enter;
+  return {
+    action,
+    ...(index !== undefined ? { index } : {}),
+    elementName: pickStr(
+      rec.elementName,
+      rec.element_name,
+      rec.label,
+      rec.target,
+      rec.name,
+      action === "click" ? rec.text : undefined
+    ),
+    selector: pickStr(rec.selector, rec.css_selector, rec.cssSelector),
+    text: pickStr(rec.text, rec.value, rec.input),
+    clearFirst: typeof rawClear === "boolean" ? rawClear : undefined,
+    pressEnter: typeof rawEnter === "boolean" ? rawEnter : undefined,
+    keys: pickStr(rec.keys, rec.key),
+    direction: rec.direction === "up" ? "up" : rec.direction === "down" ? "down" : undefined,
+    amount: typeof rec.amount === "number" ? rec.amount : undefined,
+    waitMs,
+    script: pickStr(rec.script, rec.code, rec.js),
+    url: pickStr(rec.url),
+  };
+}
+
+function resolveCachedBatchIndex(index?: number): { x: number; y: number; name: string } | null {
+  if (typeof index !== "number" || index < 1) return null;
+  const g = globalThis as unknown as Record<
+    string,
+    Array<{ index: number; name: string; x: number; y: number; cachedAt: number }> | undefined
+  >;
+  const list = g.__bitterBuiltInBrowserIndexedElements__;
+  if (!Array.isArray(list)) return null;
+  const hit = list.find((e) => e.index === index);
+  if (!hit || Date.now() - hit.cachedAt > 30_000) return null;
+  return { x: hit.x, y: hit.y, name: hit.name };
+}
+
 async function executeClickBatchStep(
   ctx: BatchStepContext,
   waitAfter: number
 ): Promise<CdpActionResult | null> {
   const { session, step, index, completed, total, tab, logs } = ctx;
+  const cachedHit = resolveCachedBatchIndex(step.index);
+  if (cachedHit && !step.selector) {
+    reportAiBrowserActivity({ status: "Clicking", x: cachedHit.x, y: cachedHit.y, targetLabel: cachedHit.name });
+    await pushCdpAiCursor(session, {
+      status: "Clicking",
+      x: cachedHit.x,
+      y: cachedHit.y,
+      targetLabel: cachedHit.name,
+      ripple: true,
+    });
+    await sleep(85);
+    await session.dispatchMouseClick(cachedHit.x, cachedHit.y, "left");
+    await sleep(waitAfter);
+    logs.push(`#${index + 1} click #${step.index} "${cachedHit.name}"`);
+    return null;
+  }
   const found = await findAndScrollTargetInSession(session, {
-    elementName: step.elementName,
+    elementName: step.elementName || cachedHit?.name,
     selector: step.selector,
   });
   if (!found?.found || found.x === undefined || found.y === undefined) {
@@ -46,7 +131,14 @@ async function executeClickBatchStep(
     };
   }
   reportAiBrowserActivity({ status: "Clicking", x: found.x, y: found.y, targetLabel: found.matchedText });
-  await sleep(30);
+  await pushCdpAiCursor(session, {
+    status: "Clicking",
+    x: found.x,
+    y: found.y,
+    targetLabel: found.matchedText,
+    ripple: true,
+  });
+  await sleep(85);
   await session.dispatchMouseClick(found.x, found.y, "left");
   await sleep(waitAfter);
   logs.push(`#${index + 1} click "${found.matchedText}"`);
@@ -58,7 +150,20 @@ async function executeTypeBatchStep(
   waitAfter: number
 ): Promise<CdpActionResult | null> {
   const { session, step, index, completed, total, tab, logs } = ctx;
-  if (step.elementName || step.selector) {
+  const cachedHit = resolveCachedBatchIndex(step.index);
+  if (cachedHit && !step.selector && !step.elementName) {
+    reportAiBrowserActivity({ status: "Typing", x: cachedHit.x, y: cachedHit.y, targetLabel: cachedHit.name });
+    await pushCdpAiCursor(session, {
+      status: "Typing",
+      x: cachedHit.x,
+      y: cachedHit.y,
+      targetLabel: cachedHit.name,
+      ripple: true,
+    });
+    await sleep(75);
+    await session.dispatchMouseClick(cachedHit.x, cachedHit.y, "left");
+    await sleep(35);
+  } else if (step.elementName || step.selector) {
     const found = await findAndScrollTargetInSession(session, {
       elementName: step.elementName,
       selector: step.selector,
@@ -77,7 +182,14 @@ async function executeTypeBatchStep(
       };
     }
     reportAiBrowserActivity({ status: "Typing", x: found.x, y: found.y, targetLabel: found.matchedText });
-    await sleep(25);
+    await pushCdpAiCursor(session, {
+      status: "Typing",
+      x: found.x,
+      y: found.y,
+      targetLabel: found.matchedText,
+      ripple: true,
+    });
+    await sleep(75);
     await session.dispatchMouseClick(found.x, found.y, "left");
     await sleep(60);
   }
@@ -146,8 +258,9 @@ async function executeSingleBatchStep(ctx: BatchStepContext): Promise<{
   if (step.action === "scroll") {
     const px =
       Math.min(12, Math.max(1, step.amount ?? 4)) * 140 * (step.direction === "up" ? -1 : 1);
-    await session.evalJson(`(() => { window.scrollBy({ top: ${px}, behavior: 'instant' }); return true; })()`);
-    await sleep(waitAfter);
+    reportAiBrowserActivity({ status: "Scrolling", targetLabel: `scroll ${step.direction || "down"}` });
+    await session.evalJson(buildSmartScrollScript(px));
+    await sleep(Math.max(180, waitAfter));
     logs.push(`#${index + 1} scroll ${step.direction || "down"}`);
     return { counted: true };
   }
@@ -188,14 +301,16 @@ export async function cdpBatchActions(
   if (!Array.isArray(steps) || steps.length === 0) {
     return { ok: false, method: "cdp_batch", error: "steps array is required for batch action." };
   }
-  const capped = steps.slice(0, 30);
-  const tabs = await listCdpPageTabs(port);
-  const tab = pickBestTab(tabs, tabMatch);
+  const capped = steps.slice(0, 30).map(normalizeCdpBatchStep);
+  let tabs = await listCdpPageTabs(port, false);
+  if (tabs.length === 0) tabs = await listCdpPageTabs(port, true);
+  const tab = pickBestTab(tabs, tabMatch, getLiveMirrorInternalState().activeTabId);
   if (!tab?.webSocketDebuggerUrl) {
     return { ok: false, method: "cdp_batch", error: `No active browser tab found on CDP port ${port}.` };
   }
 
   const session = await CdpSession.acquire(tab.webSocketDebuggerUrl);
+  await session.send("Page.bringToFront", {}, 1_200).catch(() => {});
   const logs: string[] = [];
   let completed = 0;
 

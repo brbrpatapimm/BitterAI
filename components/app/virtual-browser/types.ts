@@ -45,6 +45,7 @@ export interface ClientMirrorTab {
   title: string;
   url: string;
   active: boolean;
+  loading?: boolean;
 }
 
 export interface ClientAiActivity {
@@ -66,6 +67,21 @@ export interface ClientMirrorFrame {
   capturedAt: number;
 }
 
+export interface ClientLastCookieSync {
+  browserId: ClientBrowserId;
+  browserName: string;
+  count: number;
+  syncedAt: number;
+  method: "cdp-live" | "offline-dpapi" | "cdp-relaunch";
+}
+
+export interface ClientV20PromptState {
+  browser: ClientInstalledBrowser;
+  reason?: "v20_encrypted" | "file_locked";
+  v20BlockedCount?: number;
+  error?: string;
+}
+
 export interface ClientVirtualBrowserSnapshot {
   mode: "disconnected" | "synced" | "isolated";
   connected: boolean;
@@ -75,11 +91,29 @@ export interface ClientVirtualBrowserSnapshot {
   skin: ClientBrowserSkin;
   tabs: ClientMirrorTab[];
   activeTabId: string | null;
+  viewportWidth: number;
+  viewportHeight: number;
   controlMode: "ai" | "manual";
   aiActivity: ClientAiActivity;
   frame: ClientMirrorFrame | null;
   bloodAvailable: boolean;
+  lastCookieSync: ClientLastCookieSync | null;
 }
+
+export type ClientMirrorInputEvent =
+  | { kind: "click" | "double_click" | "right_click"; x: number; y: number }
+  | { kind: "move"; x: number; y: number; buttons?: number }
+  | {
+      kind: "mousedown" | "mouseup";
+      x: number;
+      y: number;
+      button?: "left" | "right" | "middle";
+      clickCount?: number;
+      buttons?: number;
+    }
+  | { kind: "wheel"; x: number; y: number; deltaX: number; deltaY: number }
+  | { kind: "key"; key: string }
+  | { kind: "text"; text: string };
 
 export interface VirtualBrowserBadgeState {
   connected: boolean;

@@ -130,7 +130,8 @@ async function runSubagentStepLoop(params: {
   state: SubagentRunResult;
   loopBreaker: ToolLoopBreaker;
   toolCtx: SubagentToolContext;
-  callModel: (withTools: boolean) => Promise<OpenAI.Chat.Completions.ChatCompletionMessage>;
+  callModel: (withTools: boolean, opts?: { allowSynthesisGrace?: boolean }) => Promise<OpenAI.Chat.Completions.ChatCompletionMessage>;
+  getRemainingBudgetTokens?: () => number | null;
   getEditFlags: () => { editedAnyFile: boolean; verifiedProject: boolean; editGeneration: number };
   markVerified: () => void;
   onProgress?: (u: SubagentRunResult) => void;
@@ -144,8 +145,15 @@ async function runSubagentStepLoop(params: {
   for (let step = 0; step < params.boundedMaxSteps; step++) {
     if (params.signal.aborted) throw getAbortError(params.signal);
     if (step > 0) {
-      const compressed = compressConversationHistory(params.messages as unknown as ChatCompressionMessage[], 32_000);
+      const compressed = compressConversationHistory(params.messages as unknown as ChatCompressionMessage[], 28_000);
       params.messages.splice(0, params.messages.length, ...(compressed as unknown as OpenAI.Chat.Completions.ChatCompletionMessageParam[]));
+      // Graceful budget wrap-up: stop launching extra tool calls BEFORE child allowance hits 0
+      // so we always synthesize and preserve everything already discovered.
+      const remBudget = params.getRemainingBudgetTokens?.();
+      if (typeof remBudget === "number" && remBudget <= 6_500) {
+        endedOnToolCalls = true;
+        break;
+      }
     }
 
     const responseMsg = await params.callModel(!params.disableTools && params.toolsCount > 0);
@@ -335,7 +343,7 @@ export async function runSingleSubagent(opts: RunSubagentOptions): Promise<Subag
     systemGuidance: `${profileContextPrefix}${setup.caps.systemGuidance}`, prompt: state.prompt,
   });
 
-  const callModel = (withTools: boolean) =>
+  const callModel = (withTools: boolean, callOpts?: { allowSynthesisGrace?: boolean }) =>
     callSubagentModel({
       modelChain: opts.modelChain, messages, tools, withTools,
       maxTokens: effectiveMaxTokens,
@@ -346,7 +354,10 @@ export async function runSingleSubagent(opts: RunSubagentOptions): Promise<Subag
       allowedFallbackModels: opts.allowedFallbackModels,
       teamBudget: opts.teamBudget,
       reservationId: activeReservationId,
+      allowSynthesisGrace: callOpts?.allowSynthesisGrace,
+      readOnly: !canWrite,
       childId: state.id,
+      usageContext: opts.usageContext,
       perStepTimeoutMs: setup.perStepTimeoutMs, signal: opts.signal,
       onAttempt: (a) => {
         if (!state.attempts) state.attempts = [];
@@ -358,8 +369,17 @@ export async function runSingleSubagent(opts: RunSubagentOptions): Promise<Subag
       onModelUsed: (m) => { state.modelUsed = m; },
     });
 
+  const subagentTaintSources = new Set<string>(opts.initialTaintSources ?? []);
+  const syncTaint = () => {
+    if (subagentTaintSources.size > 0) {
+      state.taintSources = Array.from(subagentTaintSources);
+    }
+  };
   try {
-    if (opts.signal.aborted) throw getAbortError(opts.signal);
+    if (opts.signal.aborted) {
+      syncTaint();
+      throw getAbortError(opts.signal);
+    }
     let editedAnyFile = false;
     let verifiedProject = false;
     let editGeneration = 0;
@@ -369,6 +389,7 @@ export async function runSingleSubagent(opts: RunSubagentOptions): Promise<Subag
       checkpointOwner: opts.checkpointOwner,
       allowedTargets: opts.spec.allowedTargets,
       forbiddenTargets: opts.spec.forbiddenTargets,
+      taintSources: subagentTaintSources,
       signal: opts.signal, onStepLabel: opts.onStepLabel,
       onFileEdited: () => {
         editedAnyFile = true;
@@ -384,11 +405,19 @@ export async function runSingleSubagent(opts: RunSubagentOptions): Promise<Subag
       boundedMaxSteps: setup.boundedMaxSteps, disableTools, toolsCount: tools.length,
       canWrite, localCwd: opts.localCwd, signal: opts.signal, messages, state,
       loopBreaker: new ToolLoopBreaker(3, 5), toolCtx, callModel,
+      getRemainingBudgetTokens: () =>
+        opts.teamBudget && activeReservationId
+          ? opts.teamBudget.getRemainingAllowanceForReservation(activeReservationId)
+          : null,
       getEditFlags: () => ({ editedAnyFile, verifiedProject, editGeneration }),
       markVerified: () => { verifiedProject = true; },
       onProgress: opts.onProgress, onStepLabel: opts.onStepLabel,
     });
-    if (opts.signal.aborted) throw getAbortError(opts.signal);
+    if (opts.signal.aborted) {
+      syncTaint();
+      throw getAbortError(opts.signal);
+    }
+    syncTaint();
     let finalSummary = loopRes.finalSummary;
 
     if (canWrite && editedAnyFile && !verifiedProject) {
@@ -407,9 +436,27 @@ export async function runSingleSubagent(opts: RunSubagentOptions): Promise<Subag
         role: "user",
         content: "You have reached your tool budget. Synthesize everything you gathered above into a concise, high-signal factual report for the coordinator agent.",
       });
-      const synthText = stripRawToolMarkup((await callModel(false)).content || "");
-      if (opts.signal.aborted) throw getAbortError(opts.signal);
-      if (synthText) finalSummary = synthText;
+      try {
+        const synthText = stripRawToolMarkup(
+          (await callModel(false, { allowSynthesisGrace: true })).content || ""
+        );
+        if (opts.signal.aborted) throw getAbortError(opts.signal);
+        if (synthText) finalSummary = synthText;
+      } catch (synthErr) {
+        if (opts.signal.aborted) throw getAbortError(opts.signal);
+        // Preserve already-gathered work as partial synthesis instead of turning the whole run red
+        if (!finalSummary.trim()) {
+          const collectedToolSnippets = messages
+            .filter((m) => m.role === "tool" && typeof m.content === "string" && m.content.trim())
+            .slice(-4)
+            .map((m) => String(m.content).replace(/\s+/g, " ").trim().slice(0, 280));
+          if (collectedToolSnippets.length > 0) {
+            finalSummary = `Partial findings gathered before synthesis limit (${state.stepsCount} tool steps):\n- ${collectedToolSnippets.join("\n- ")}`;
+          } else {
+            throw synthErr;
+          }
+        }
+      }
     }
 
     if (opts.signal.aborted) throw getAbortError(opts.signal);
@@ -433,10 +480,14 @@ export async function runSingleSubagent(opts: RunSubagentOptions): Promise<Subag
       ...(opts.spec.agentProfileId ? { agentProfileId: opts.spec.agentProfileId } : {}),
       ...(opts.spec.ownerId ? { ownerId: opts.spec.ownerId } : {}),
       ...(opts.spec.workforceDataDir ? { workforceDataDir: opts.spec.workforceDataDir } : {}),
+      ...(state.taintSources?.length ? { taintSources: state.taintSources } : {}),
     });
     opts.onProgress?.({ ...state });
     return state;
   } catch (err) {
+    if (subagentTaintSources.size > 0) {
+      state.taintSources = Array.from(subagentTaintSources);
+    }
     state.status = "failed";
     state.durationMs = Date.now() - t0;
     if (!state.failureKind) {

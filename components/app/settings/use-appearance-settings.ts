@@ -19,6 +19,9 @@ export interface CustomThemeInput {
   mode: "dark" | "light";
   background: string;
   surface: string;
+  sidebar?: string;
+  topbar?: string;
+  overview?: string;
   accent: string;
   text: string;
 }
@@ -70,6 +73,9 @@ export function useAppearanceSettings(open: boolean) {
         mode: input.mode,
         background: input.background,
         surface: input.surface,
+        sidebar: input.sidebar,
+        topbar: input.topbar,
+        overview: input.overview,
         accent: input.accent,
         text: input.text,
       });
@@ -77,6 +83,7 @@ export function useAppearanceSettings(open: boolean) {
       updateAppearance({
         customThemes: nextCustom,
         themeId: preset.id,
+        surfaceColors: {},
       });
       toast.success(`Theme "${preset.name}" saved`);
       return preset;
@@ -91,6 +98,7 @@ export function useAppearanceSettings(open: boolean) {
       updateAppearance({
         customThemes: nextCustom,
         themeId: current.themeId === id ? "dark" : current.themeId,
+        surfaceColors: current.themeId === id ? {} : current.surfaceColors,
       });
     },
     [updateAppearance]

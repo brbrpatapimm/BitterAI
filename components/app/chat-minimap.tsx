@@ -1,14 +1,7 @@
 "use client";
 
 import * as React from "react";
-import {
-  AnimatePresence,
-  motion,
-  useMotionValue,
-  useSpring,
-  useTransform,
-  type MotionValue,
-} from "motion/react";
+import { AnimatePresence, motion } from "motion/react";
 import { cn } from "@/lib/utils";
 import { presets } from "@/lib/motion";
 
@@ -26,104 +19,33 @@ interface ChatMinimapRailProps {
   onJumpTo: (id: string, immediate?: boolean) => void;
 }
 
-const RAIL_MAX_WIDTH = 28;
-const PROXIMITY_REACH = 48;
+const MAX_VISIBLE_DOTS = 26;
 
 /**
- * Individual proximity-swelling tick modeled after Wingo UI `proximity-sidebar`:
- * smoothly scales outward from right center as the cursor nears it.
+ * Downsamples long conversations into at most MAX_VISIBLE_DOTS evenly spaced entries
+ * while always preserving the first, last, and currently active message so the left
+ * dot column stays soft, calm, and never cramped.
  */
-function ProximityTick({
-  item,
-  index,
-  isActive,
-  isHovered,
-  isDense,
-  mouseY,
-  onHover,
-  onClick,
-}: {
-  item: MinimapItem;
-  index: number;
-  isActive: boolean;
-  isHovered: boolean;
-  isDense: boolean;
-  mouseY: MotionValue<number>;
-  onHover: (idx: number) => void;
-  onClick: (id: string) => void;
-}) {
-  const btnRef = React.useRef<HTMLButtonElement | null>(null);
-  const isUser = item.role === "user";
-  const baseRatio = isActive ? 0.72 : isUser ? 0.44 : 0.28;
-  const maxRatio = 1;
+function selectDisplayItems(items: MinimapItem[], activeId: string | null): MinimapItem[] {
+  if (items.length <= MAX_VISIBLE_DOTS) return items;
+  const picked = new Set<number>([0, items.length - 1]);
+  const activeIndex = activeId ? items.findIndex((i) => i.id === activeId) : -1;
+  if (activeIndex >= 0) picked.add(activeIndex);
 
-  const distance = useTransform(mouseY, (y) => {
-    const rect = btnRef.current?.getBoundingClientRect();
-    if (!rect || !Number.isFinite(y)) return PROXIMITY_REACH;
-    return y - (rect.top + rect.height / 2);
-  });
-
-  const targetScaleX = useTransform(
-    distance,
-    [-PROXIMITY_REACH, 0, PROXIMITY_REACH],
-    [baseRatio, maxRatio, baseRatio],
-    { clamp: true }
-  );
-
-  // Exact Wingo UI proximity-sidebar spring parameters
-  const scaleX = useSpring(targetScaleX, {
-    stiffness: 320,
-    damping: 34,
-    mass: 0.7,
-  });
-
-  return (
-    <button
-      ref={btnRef}
-      type="button"
-      aria-label={`${isUser ? "You" : "Bitter AI"} ${item.turnLabel}`}
-      onPointerEnter={() => onHover(index)}
-      onClick={(e) => {
-        e.stopPropagation();
-        onClick(item.id);
-      }}
-      className={cn(
-        "group flex w-full shrink items-center justify-end gap-1 border-0 bg-transparent p-0 focus-visible:outline-none",
-        isDense ? "min-h-[6px] max-h-[11px] flex-1" : "h-3"
-      )}
-    >
-      {item.hasTools && (
-        <span
-          className={cn(
-            "size-[3px] shrink-0 rounded-full transition-opacity duration-150",
-            isActive || isHovered
-              ? "bg-foreground opacity-90"
-              : "bg-foreground/45 opacity-55"
-          )}
-        />
-      )}
-      <motion.span
-        style={{
-          width: RAIL_MAX_WIDTH,
-          scaleX,
-          transformOrigin: "right center",
-        }}
-        className={cn(
-          "block rounded-full transition-colors duration-150",
-          isActive || isHovered
-            ? "h-[3px] bg-foreground"
-            : isUser
-              ? "h-[2.5px] bg-foreground/45 group-hover:bg-foreground/85"
-              : "h-[2px] bg-foreground/22 group-hover:bg-foreground/70"
-        )}
-      />
-    </button>
-  );
+  const slots = MAX_VISIBLE_DOTS - 1;
+  for (let s = 1; s < slots && picked.size < MAX_VISIBLE_DOTS; s += 1) {
+    const idx = Math.round((s / slots) * (items.length - 1));
+    picked.add(idx);
+  }
+  return Array.from(picked)
+    .sort((a, b) => a - b)
+    .map((idx) => items[idx]);
 }
 
 /**
- * #6 Message Minimap Scrubber upgraded with Wingo UI `proximity-sidebar` magnetic swell.
- * Hovering along the rail smoothly swells neighboring ticks; click or drag vertically to scrub.
+ * Ref 01 — Soft Morphing Dot-to-Pill Chat Scroll Navigator (Left Side · Soft Gray).
+ * Single vertical column of muted 4.5px dots; the active turn smoothly elongates
+ * into an 18px soft-gray pill. Click or drag vertically to scrub smoothly.
  */
 export function ChatMinimapRail({
   items,
@@ -131,43 +53,59 @@ export function ChatMinimapRail({
   onJumpTo,
 }: ChatMinimapRailProps) {
   const railRef = React.useRef<HTMLDivElement | null>(null);
-  const mouseY = useMotionValue(Infinity);
   const [hoveredIdx, setHoveredIdx] = React.useState<number | null>(null);
   const [scrubbing, setScrubbing] = React.useState(false);
+  const [frozenDisplayItems, setFrozenDisplayItems] = React.useState<MinimapItem[] | null>(null);
   const lastScrubIdRef = React.useRef<string | null>(null);
+
+  const computedDisplayItems = React.useMemo(
+    () => selectDisplayItems(items, activeId),
+    [items, activeId]
+  );
+  // Freeze downsampled indices during active drag scrubbing so updating activeId never shifts dots mid-drag
+  const displayItems = scrubbing && frozenDisplayItems ? frozenDisplayItems : computedDisplayItems;
 
   const resolveIndexFromClientY = React.useCallback(
     (clientY: number) => {
       const rail = railRef.current;
-      if (!rail || items.length === 0) return 0;
+      if (!rail || displayItems.length === 0) return 0;
       const rect = rail.getBoundingClientRect();
       const ratio = Math.max(
         0,
         Math.min(1, (clientY - rect.top) / Math.max(1, rect.height))
       );
-      return Math.min(items.length - 1, Math.floor(ratio * items.length));
+      return Math.min(displayItems.length - 1, Math.floor(ratio * displayItems.length));
     },
-    [items.length]
+    [displayItems.length]
   );
 
   React.useEffect(() => {
     if (!scrubbing) return;
 
     const handleMove = (e: PointerEvent) => {
-      mouseY.set(e.clientY);
       const idx = resolveIndexFromClientY(e.clientY);
       setHoveredIdx(idx);
-      const item = items[idx];
+      const item = displayItems[idx];
       if (item && item.id !== lastScrubIdRef.current) {
         lastScrubIdRef.current = item.id;
         onJumpTo(item.id, false);
       }
     };
 
-    const handleUp = () => {
+    const handleUp = (e: PointerEvent) => {
       setScrubbing(false);
+      setFrozenDisplayItems(null);
       lastScrubIdRef.current = null;
-      mouseY.set(Infinity);
+      const rect = railRef.current?.getBoundingClientRect();
+      const insideRail =
+        rect &&
+        e.clientX >= rect.left &&
+        e.clientX <= rect.right &&
+        e.clientY >= rect.top &&
+        e.clientY <= rect.bottom;
+      if (!insideRail) {
+        setHoveredIdx(null);
+      }
     };
 
     window.addEventListener("pointermove", handleMove);
@@ -178,37 +116,35 @@ export function ChatMinimapRail({
       window.removeEventListener("pointerup", handleUp);
       window.removeEventListener("pointercancel", handleUp);
     };
-  }, [scrubbing, items, resolveIndexFromClientY, onJumpTo, mouseY]);
+  }, [scrubbing, displayItems, resolveIndexFromClientY, onJumpTo]);
 
-  if (items.length < 2) return null;
+  if (displayItems.length < 2) return null;
 
-  const previewItem = hoveredIdx !== null ? items[hoveredIdx] ?? null : null;
+  const previewItem = hoveredIdx !== null ? displayItems[hoveredIdx] ?? null : null;
   const previewTopPct =
-    hoveredIdx !== null && items.length > 0
-      ? Math.max(8, Math.min(92, ((hoveredIdx + 0.5) / items.length) * 100))
+    hoveredIdx !== null && displayItems.length > 0
+      ? Math.max(8, Math.min(92, ((hoveredIdx + 0.5) / displayItems.length) * 100))
       : 50;
-  const isDense = items.length > 26;
 
   return (
     <div
-      className="pointer-events-none absolute top-4 right-2 bottom-4 z-20 flex items-center"
-      aria-label="Conversation minimap navigation"
+      className="pointer-events-none absolute top-4 bottom-4 left-2 z-20 flex items-center"
+      aria-label="Conversation scroll navigation"
     >
       <div
         ref={railRef}
         onPointerMove={(e) => {
-          mouseY.set(e.clientY);
           const idx = resolveIndexFromClientY(e.clientY);
           setHoveredIdx(idx);
         }}
         onPointerDown={(e) => {
           if (e.button !== 0) return;
           e.preventDefault();
-          mouseY.set(e.clientY);
           const idx = resolveIndexFromClientY(e.clientY);
           setHoveredIdx(idx);
+          setFrozenDisplayItems(computedDisplayItems);
           setScrubbing(true);
-          const item = items[idx];
+          const item = computedDisplayItems[idx];
           if (item) {
             lastScrubIdRef.current = item.id;
             onJumpTo(item.id, false);
@@ -217,12 +153,10 @@ export function ChatMinimapRail({
         onPointerLeave={() => {
           if (!scrubbing) {
             setHoveredIdx(null);
-            mouseY.set(Infinity);
           }
         }}
         className={cn(
-          "pointer-events-auto relative flex max-h-full w-9 flex-col items-end justify-center rounded-full py-2 pr-1.5 select-none",
-          isDense ? "gap-0.5" : "gap-1.5",
+          "pointer-events-auto relative flex max-h-full w-6 flex-col items-center justify-center gap-[7px] rounded-full py-2 select-none",
           scrubbing ? "cursor-grabbing" : "cursor-pointer"
         )}
       >
@@ -232,7 +166,7 @@ export function ChatMinimapRail({
               key="minimap-preview"
               {...presets.tooltip}
               style={{ top: `${previewTopPct}%` }}
-              className="pointer-events-none absolute right-10 w-[228px] -translate-y-1/2 rounded-lg border border-border bg-card/95 px-2.5 py-2 shadow-[var(--elevation-floating)] backdrop-blur-sm transition-[top] duration-120 ease-[var(--motion-ease-out)]"
+              className="pointer-events-none absolute left-8 w-[224px] -translate-y-1/2 rounded-xl border border-foreground/[0.1] bg-card/95 px-2.5 py-2 shadow-[var(--elevation-floating)] backdrop-blur-md transition-[top] duration-120 ease-[var(--motion-ease-out)]"
             >
               <div className="flex items-center justify-between gap-2 font-mono text-[10px] text-muted-foreground">
                 <span>{previewItem.role === "user" ? "You" : "Bitter AI"}</span>
@@ -245,19 +179,37 @@ export function ChatMinimapRail({
           )}
         </AnimatePresence>
 
-        {items.map((item, idx) => (
-          <ProximityTick
-            key={item.id}
-            item={item}
-            index={idx}
-            isActive={item.id === activeId}
-            isHovered={idx === hoveredIdx}
-            isDense={isDense}
-            mouseY={mouseY}
-            onHover={setHoveredIdx}
-            onClick={(id) => onJumpTo(id, false)}
-          />
-        ))}
+        {displayItems.map((item, idx) => {
+          const isActive = item.id === activeId;
+          const isHovered = idx === hoveredIdx;
+          return (
+            <button
+              key={item.id}
+              type="button"
+              aria-label={`${item.role === "user" ? "You" : "Bitter AI"} ${item.turnLabel}`}
+              onPointerEnter={() => setHoveredIdx(idx)}
+              onClick={(e) => {
+                // Pointer clicks already jump in parent onPointerDown; only handle keyboard activation here
+                if (e.detail === 0) {
+                  e.stopPropagation();
+                  onJumpTo(item.id, false);
+                }
+              }}
+              className="group flex w-full shrink-0 items-center justify-center border-0 bg-transparent py-[1px] focus-visible:outline-none"
+            >
+              <span
+                className={cn(
+                  "block w-[4.5px] rounded-full transition-all duration-200 ease-[cubic-bezier(0.22,1,0.36,1)]",
+                  isActive
+                    ? "h-[18px] bg-neutral-400/75 dark:bg-neutral-400/65"
+                    : isHovered
+                      ? "h-[7px] bg-neutral-400/50 dark:bg-neutral-400/45"
+                      : "h-[4.5px] bg-foreground/[0.16] group-hover:bg-neutral-400/45"
+                )}
+              />
+            </button>
+          );
+        })}
       </div>
     </div>
   );

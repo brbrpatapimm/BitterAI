@@ -64,11 +64,25 @@ function tryInTurnReuse(
   return null;
 }
 
+/**
+ * Bounds warm CLI thread reuse across user turns so long-running sessions automatically
+ * rotate to a clean, freshly compacted context before upstream KV/thread degradation or
+ * autoregressive degeneracy loops occur (in-turn tool loops remain seamlessly reused).
+ */
+export const MAX_ACP_CROSS_TURN_REUSES = 6;
+export const MAX_ACP_CUMULATIVE_STEPS_BEFORE_ROTATE = 40;
+
 function tryCrossTurnReuse(
   prev: ActiveAcpTurnSession,
   messages: unknown[],
   turnId: string
 ): AcpReuseDecision | null {
+  if (
+    (prev.crossTurnReuseCount ?? 0) >= MAX_ACP_CROSS_TURN_REUSES ||
+    (prev.cumulativeStepsCount ?? 0) >= MAX_ACP_CUMULATIVE_STEPS_BEFORE_ROTATE
+  ) {
+    return null;
+  }
   const lastMsg = messages[messages.length - 1] as { role?: string; content?: unknown } | undefined;
   if (lastMsg?.role !== "user") return null;
 
@@ -219,6 +233,11 @@ export function buildUpdatedSessionEntry(params: {
   const effectiveMcpToolSig =
     currentMcpToolSig ?? (reusedSession && prev ? prev.mcpToolSig : "none");
 
+  const isCrossTurnIncrement =
+    reusedSession &&
+    prev !== null &&
+    Boolean(params.turnId ? params.turnId !== prev.turnId : currentUserCount > prev.userTurnCount);
+
   return {
     sessionId: params.sessionId,
     modelId: params.modelId,
@@ -233,5 +252,11 @@ export function buildUpdatedSessionEntry(params: {
     lastUsedAt: Date.now(),
     busy: false,
     lastResponseControls: params.responseControls,
+    crossTurnReuseCount: reusedSession && prev
+      ? (prev.crossTurnReuseCount ?? 0) + (isCrossTurnIncrement ? 1 : 0)
+      : 0,
+    cumulativeStepsCount: reusedSession && prev
+      ? (prev.cumulativeStepsCount ?? 0) + 1
+      : 1,
   };
 }

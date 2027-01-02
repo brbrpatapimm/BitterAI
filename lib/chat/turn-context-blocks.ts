@@ -15,7 +15,8 @@ import {
   isUnifiedInstructionStateEnabled,
   projectMandatoryPromptBlock,
 } from "@/lib/instructions/state";
-import { resolveAllMemoryBlocksAgainstInstructions } from "@/lib/memory/conflict-resolver";
+import { buildUnifiedMemoryFabric } from "@/lib/memory/unified-fabric";
+import { resolveTurnFocus, type TurnFocusResolution } from "@/lib/chat/turn-focus-resolver";
 
 interface LoadTurnContextBlocksInput {
   liveCatalog: { models: import("@/lib/models").AvailableModel[]; live: boolean; };
@@ -32,6 +33,9 @@ interface LoadTurnContextBlocksInput {
   isPlanMode: boolean;
   planTrigger: "auto" | "manual" | null;
   planLang: import("@/lib/plan-mode").PlanCardLang;
+  isDesktopControlTurn?: boolean;
+  isActiveDesktopContext?: boolean;
+  connectedMcpNames?: string[];
 }
 
 export function loadTurnContextBlocks({
@@ -49,6 +53,9 @@ export function loadTurnContextBlocks({
   isPlanMode,
   planTrigger,
   planLang,
+  isDesktopControlTurn,
+  isActiveDesktopContext,
+  connectedMcpNames,
 }: LoadTurnContextBlocksInput) {
   const liveCatalogById = new Map(liveCatalog.models.map((m) => [m.id, m]));
   const projectInstructions = isLocalMode
@@ -105,10 +112,6 @@ export function loadTurnContextBlocks({
       : "";
   const rawAutoMemoryBlock = buildAutoMemoryPromptBlock(rawWorkspaceScope || undefined);
   const bitterMemoryBlock = buildBitterMemoryPromptBlock();
-  const rawEpisodicMemoryRecall =
-    agentPrefs.autoMemoryEnabled && message.trim()
-      ? buildEpisodicMemoryPromptBlock(message, workspaceMemoryScope, undefined, isLocalMode ? localCwd : undefined)
-      : { block: "", count: 0 };
 
   const orderedHistory = Array.isArray(historyRows) && historyRows.length > 0
     ? [...historyRows]
@@ -124,24 +127,41 @@ export function loadTurnContextBlocks({
         branchId: "main",
       })
     : undefined;
-  const resolvedBlocks = resolveAllMemoryBlocksAgainstInstructions({
+  const turnFocus: TurnFocusResolution = resolveTurnFocus({
+    message,
+    localCwd,
+    isLocalMode,
+    isDesktopControlTurn,
+    isActiveDesktopContext,
+    historyRows: historyRows as Array<{ role?: string | null; content?: string | null; tool_calls?: unknown }> | undefined,
+    connectedMcpNames,
+  });
+  const rawEpisodicMemoryRecall =
+    agentPrefs.autoMemoryEnabled && turnFocus.includeEpisodicRecall && message.trim()
+      ? buildEpisodicMemoryPromptBlock(message, workspaceMemoryScope, undefined, isLocalMode ? localCwd : undefined)
+      : { block: "", count: 0 };
+  const unifiedMemory = buildUnifiedMemoryFabric({
     state: instructionState,
-    episodicBlock: rawEpisodicMemoryRecall.block,
-    habitsBlock: rawRelevantHabits.promptBlock,
+    localCwd,
+    userMessage: message,
+    includeEpisodicRecall: turnFocus.includeEpisodicRecall,
+    bitterMemoryBlock,
     autoMemoryBlock: rawAutoMemoryBlock,
-    repoBriefBlock: "",
+    habitsBlock: rawRelevantHabits.promptBlock,
+    episodicBlock: rawEpisodicMemoryRecall.block,
     sessionDocsBlock: rawDynamicSessionStateBlock,
   });
   const episodicMemoryRecall = {
-    block: resolvedBlocks.episodicBlock,
-    count: resolvedBlocks.episodicBlock ? rawEpisodicMemoryRecall.count : 0,
+    block: unifiedMemory.episodicBlock,
+    count: unifiedMemory.episodicBlock ? rawEpisodicMemoryRecall.count : 0,
   };
   const relevantHabits = {
     ...rawRelevantHabits,
-    promptBlock: resolvedBlocks.habitsBlock,
+    promptBlock: unifiedMemory.habitsBlock,
   };
-  const autoMemoryBlock = resolvedBlocks.autoMemoryBlock;
-  const dynamicSessionStateBlock = resolvedBlocks.sessionDocsBlock;
+  const autoMemoryBlock = unifiedMemory.autoMemoryBlock;
+  const resolvedBitterMemoryBlock = unifiedMemory.bitterMemoryBlock;
+  const dynamicSessionStateBlock = unifiedMemory.sessionDocsBlock;
   const sessionMemoryProjection =
     sessionMemoryScope
       ? projectSessionMemoryForTurn({
@@ -171,7 +191,7 @@ export function loadTurnContextBlocks({
     projectInstructions,
     tieredProjectDocs,
     autoMemoryBlock,
-    bitterMemoryBlock,
+    bitterMemoryBlock: resolvedBitterMemoryBlock,
     episodicMemoryRecall,
     effortAndStyleBlock,
     planModeBlock,
@@ -182,5 +202,6 @@ export function loadTurnContextBlocks({
     liveCatalogById,
     instructionState,
     instructionStateBlock,
+    turnFocus,
   };
 }

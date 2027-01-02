@@ -44,7 +44,7 @@ function EffortSelector({
           variant="ghost"
           size="xs"
           title={`Thinking effort: ${EFFORT_LABELS[value].short} — ${EFFORT_LABELS[value].desc}`}
-          className="h-7 gap-1 rounded-md px-2 text-xs font-normal text-text-secondary hover:text-foreground"
+          className="h-7 shrink-0 gap-1 rounded-md px-2 text-xs font-normal text-text-secondary hover:text-foreground"
         >
           <span>{EFFORT_LABELS[value].short}</span>
           <ChevronDown className="size-3 opacity-60" />
@@ -89,12 +89,12 @@ export function ComposerControls({ props, draft, isEmptyStartState }: {
   return (
     <div
       className={cn(
-        "flex items-center justify-between gap-2 px-1",
+        "flex min-w-0 flex-wrap items-center justify-between gap-x-2 gap-y-1.5 px-1",
         isEmptyStartState ? "mt-2.5" : "mt-1"
       )}
     >
       {/* Bottom-left: Attach + active BITTER.md indicator */}
-      <div className="flex items-center gap-1.5">
+      <div className="flex shrink-0 items-center gap-1.5">
         <Button
           type="button"
           variant="ghost"
@@ -158,7 +158,7 @@ export function ComposerControls({ props, draft, isEmptyStartState }: {
       </div>
 
       {/* Bottom-right: Effort + Model preset selector + submit / queue / stop */}
-      <div className="flex items-center gap-1">
+      <div className="flex min-w-0 flex-1 items-center justify-end gap-1">
         <EffortSelector
           value={effortLevel}
           onChange={onChangeEffortLevel}
@@ -171,6 +171,7 @@ export function ComposerControls({ props, draft, isEmptyStartState }: {
           onChange={onSelectModel}
           onOpenGatewaySettings={onOpenMemorySettings}
           onOpenCustomProviderSettings={onOpenCustomProviderSettings}
+          triggerClassName="min-w-0 max-w-full shrink"
         />
 
         {isStreaming && (
@@ -181,7 +182,7 @@ export function ComposerControls({ props, draft, isEmptyStartState }: {
             disabled={Boolean(isStopping)}
             data-stop-state={isStopping ? "stopping" : "streaming"}
             onClick={onStopStreaming}
-            className="h-7 rounded-lg px-2.5"
+            className="h-7 shrink-0 rounded-lg px-2.5"
           >
             <Square className="size-3 fill-current" />
             <span>{isStopping ? "Stopping..." : "Stop"}</span>
@@ -205,7 +206,7 @@ export function ComposerControls({ props, draft, isEmptyStartState }: {
             }}
             aria-label="Run in background agent"
             title="Run in background agent (isolated worktree, keep chatting)"
-            className="rounded-lg text-muted-foreground hover:text-foreground"
+            className="shrink-0 rounded-lg text-muted-foreground hover:text-foreground"
           >
             <TablerSubtaskIcon className="size-3.5" />
           </Button>
@@ -218,7 +219,7 @@ export function ComposerControls({ props, draft, isEmptyStartState }: {
             disabled={!input.trim() && attachments.length === 0 && !quotedSelection}
             aria-label={isStreaming ? "Queue message" : "Send message"}
             title={isStreaming ? "Add to queue (Enter)" : "Send message (Enter)"}
-            className="rounded-lg"
+            className="shrink-0 rounded-lg"
           >
             <ArrowUp className="size-4" />
           </Button>

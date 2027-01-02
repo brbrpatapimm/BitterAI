@@ -3,39 +3,67 @@ import { type ControlAppParams } from "@/lib/app-automation";
 
 import { normalizeBatchSteps, normalizeMouseSteps } from "./control-app-sequences";
 
+const ALLOWED_CONTROL_ACTIONS = new Set<ControlAppParams["action"]>([
+  "list_apps",
+  "list_tabs",
+  "open_virtual_browser",
+  "enable_browser_cdp",
+  "search_youtube",
+  "navigate_url",
+  "click_element",
+  "click_xy",
+  "mouse_position",
+  "mouse_move",
+  "mouse_click",
+  "mouse_drag",
+  "mouse_sequence",
+  "type_text",
+  "press_key",
+  "media",
+  "scroll",
+  "window",
+  "launch",
+  "batch",
+  "eval_js",
+  "whatsapp_send",
+  "google_forms_build",
+  "check_page_health",
+  "extract_page",
+]);
+
+const ACTION_ALIASES: Record<string, { action: ControlAppParams["action"]; windowAction?: ControlAppParams["windowAction"] }> = {
+  window_action: { action: "window" },
+  focus_window: { action: "window", windowAction: "focus" },
+  minimize_window: { action: "window", windowAction: "minimize" },
+  maximize_window: { action: "window", windowAction: "maximize" },
+  restore_window: { action: "window", windowAction: "restore" },
+  close_window: { action: "window", windowAction: "close" },
+  virtual_browser: { action: "open_virtual_browser" },
+  show_virtual_browser: { action: "open_virtual_browser" },
+  open_url: { action: "navigate_url" },
+  navigate: { action: "navigate_url" },
+  goto: { action: "navigate_url" },
+  type: { action: "type_text" },
+  hotkey: { action: "press_key" },
+  key: { action: "press_key" },
+};
+
 export function parseControlAppParams(args: Record<string, unknown>, controlDeviceAuthorized: boolean) {
-  const rawAction = String(args.action ?? "media");
-  const allowedActions = new Set<ControlAppParams["action"]>([
-    "list_apps",
-    "list_tabs",
-    "enable_browser_cdp",
-    "search_youtube",
-    "navigate_url",
-    "click_element",
-    "click_xy",
-    "mouse_position",
-    "mouse_move",
-    "mouse_click",
-    "mouse_drag",
-    "mouse_sequence",
-    "type_text",
-    "press_key",
-    "media",
-    "scroll",
-    "window",
-    "launch",
-    "batch",
-    "eval_js",
-    "whatsapp_send",
-    "google_forms_build",
-    "check_page_health",
-    "extract_page",
-  ]);
-  const action: ControlAppParams["action"] = allowedActions.has(
-    rawAction as ControlAppParams["action"]
-  )
-    ? (rawAction as ControlAppParams["action"])
-    : "media";
+  const rawAction = typeof args.action === "string" ? args.action.trim().toLowerCase() : "";
+  const alias = rawAction ? ACTION_ALIASES[rawAction] : undefined;
+  let action: ControlAppParams["action"];
+  let invalidAction: string | undefined;
+
+  if (ALLOWED_CONTROL_ACTIONS.has(rawAction as ControlAppParams["action"])) {
+    action = rawAction as ControlAppParams["action"];
+  } else if (alias) {
+    action = alias.action;
+  } else {
+    // Never silently coerce an unknown or missing action into `media` / `play_pause`
+    // (which would pause/play the user's YouTube or system audio).
+    action = "list_apps";
+    invalidAction = rawAction || "(missing)";
+  }
 
   const normalizedBatchSteps = normalizeBatchSteps(args);
 
@@ -88,7 +116,7 @@ export function parseControlAppParams(args: Record<string, unknown>, controlDevi
     windowAction:
       isOneOf(args.window_action, ["minimize", "maximize", "restore", "close"])
         ? args.window_action
-        : "focus",
+        : alias?.windowAction ?? "focus",
     target: readTrimmedString(args.target),
     script: readOptionalString(args.script),
     steps: normalizedBatchSteps,
@@ -120,6 +148,7 @@ export function parseControlAppParams(args: Record<string, unknown>, controlDevi
           };
         })
       : undefined,
+    ...(invalidAction ? { invalidAction } : {}),
   };
   return ctrlParams;
 }

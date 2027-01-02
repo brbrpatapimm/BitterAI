@@ -61,11 +61,11 @@ export function ModelSelector({
               : label
           }
           className={cn(
-            "h-7 gap-1.5 rounded-md px-2.5 text-xs font-normal text-text-secondary hover:text-foreground",
+            "h-7 min-w-0 gap-1.5 overflow-hidden rounded-md px-2.5 text-xs font-normal text-text-secondary hover:text-foreground",
             triggerClassName
           )}
         >
-          <span className="max-w-[200px] truncate">
+          <span className="min-w-0 max-w-[200px] truncate">
             {label}
             {activeSmartestLabel && (
               <span className="ml-1 text-muted-foreground">
@@ -73,7 +73,7 @@ export function ModelSelector({
               </span>
             )}
           </span>
-          <ChevronDown className="size-3.5 opacity-70" />
+          <ChevronDown className="size-3.5 shrink-0 opacity-70" />
         </Button>
       </DropdownMenuTrigger>
       <DropdownMenuContent align={align} side={side} className="w-68">

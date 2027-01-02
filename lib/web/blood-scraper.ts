@@ -7,6 +7,7 @@ import { promisify } from "node:util";
 import { getBitterDataDir } from "@/lib/mcp-store";
 import { formatScrapeMetadataHeader, htmlToCleanText } from "./html-extract";
 import { isBlockedPrivateHost, isPublicResolvableHost } from "./net";
+import { assessWebDocumentQuality, buildMinimalSubprocessEnv } from "./quality-gate";
 import type { ScrapeWebUrlResult } from "./scrape";
 
 const execFileAsync = promisify(execFile);
@@ -90,11 +91,7 @@ function looksLikeCliBannerOrError(text: string): boolean {
 
 function looksLikeEmptyOrChallengePage(text: string): boolean {
   const trimmed = text.trim();
-  if (trimmed.length < 80 || looksLikeCliBannerOrError(trimmed)) return true;
-  const head = trimmed.slice(0, 420);
-  return /enable javascript|please enable cookies|just a moment\.\.\.|checking your browser|access denied|attention required!\s*\|\s*cloudflare/i.test(
-    head
-  );
+  return trimmed.length < 80 || looksLikeCliBannerOrError(trimmed);
 }
 
 function looksLikeHtmlDocument(text: string): boolean {
@@ -121,12 +118,21 @@ function formatBloodOutput(
   if (looksLikeCliBannerOrError(output)) return null;
 
   if (mode === "markdown") {
-    if (looksLikeEmptyOrChallengePage(output)) return null;
+    const quality = assessWebDocumentQuality({
+      url: targetUrl,
+      title: extractTitleFromMarkdown(output),
+      text: output,
+    });
+    if (!quality.acceptable || looksLikeEmptyOrChallengePage(output)) return null;
     return {
       url: targetUrl,
+      initialUrl: targetUrl,
+      finalUrl: targetUrl,
+      fetchedAt: new Date().toISOString(),
       title: extractTitleFromMarkdown(output),
       content: clipContent(output),
       renderedVia: "blood-browser",
+      qualityStatus: "ok",
     };
   }
 
@@ -149,11 +155,15 @@ function formatBloodOutput(
     return { url: targetUrl, title: extracted.title, links: resolvedLinks, renderedVia: "blood-browser" };
   }
 
-  if (
-    extracted.text.length < 120 &&
-    extracted.structuredData.length === 0 &&
-    extracted.tables.length === 0
-  ) {
+  const quality = assessWebDocumentQuality({
+    url: targetUrl,
+    title: extracted.title,
+    text: extracted.text,
+    hasStructuredData: extracted.structuredData.length > 0,
+    hasTables: extracted.tables.length > 0,
+    description: extracted.description,
+  });
+  if (!quality.acceptable) {
     return null;
   }
 
@@ -166,6 +176,9 @@ function formatBloodOutput(
   const full = header ? `${header}\n\n${extracted.text}` : extracted.text;
   return {
     url: targetUrl,
+    initialUrl: targetUrl,
+    finalUrl: targetUrl,
+    fetchedAt: new Date().toISOString(),
     title: extracted.title,
     metadata: extracted.metadata,
     structuredData: extracted.structuredData,
@@ -174,6 +187,7 @@ function formatBloodOutput(
     links: extracted.links.slice(0, 25),
     content: clipContent(full),
     renderedVia: "blood-browser",
+    qualityStatus: "ok",
   };
 }
 
@@ -216,6 +230,7 @@ export async function scrapeWithBloodBrowser(
       maxBuffer: MAX_BLOOD_BUFFER_BYTES,
       windowsHide: true,
       encoding: "utf8" as const,
+      env: buildMinimalSubprocessEnv(),
     };
     const { stdout } = options?.runner
       ? await options.runner(exePath, args, execOpts)

@@ -126,6 +126,8 @@ export async function callSubagentModel(params: {
   allowedFallbackModels?: string[];
   teamBudget?: TeamBudgetLedger;
   reservationId?: string;
+  allowSynthesisGrace?: boolean;
+  readOnly?: boolean;
   childId?: string;
   usageContext?: UsageProducerContext;
   perStepTimeoutMs: number;
@@ -145,24 +147,36 @@ export async function callSubagentModel(params: {
     allowedFallbackModels: params.allowedFallbackModels,
   });
   let lastErr: unknown = null;
+  let retried429 = false;
 
   for (let idx = 0; idx < candidates.length; idx++) {
     const candidate = candidates[idx];
     if (params.signal.aborted) throw getAbortError(params.signal);
 
-    // Never issue a provider call with zero remaining allowance
+    // Never issue a regular tool-loop provider call with zero remaining allowance.
+    // Final synthesis (`allowSynthesisGrace`) gets a compact capped wrap-up budget drawn
+    // from parent synthesis reserve without ever overdrafting the team's total token cap.
     const remainingBudgetTokens =
       params.teamBudget && params.reservationId
         ? params.teamBudget.getRemainingAllowanceForReservation(params.reservationId)
         : null;
-    if (remainingBudgetTokens !== null && remainingBudgetTokens <= 0) {
+    const availableSynthesisTokens = params.teamBudget
+      ? params.teamBudget.getSnapshot().availableSynthesisTokens
+      : null;
+    const isGraceSynthesis = Boolean(
+      params.allowSynthesisGrace &&
+        !params.withTools &&
+        (availableSynthesisTokens === null || availableSynthesisTokens > 0)
+    );
+    if (remainingBudgetTokens !== null && remainingBudgetTokens <= 0 && !isGraceSynthesis) {
       throw new Error("Child token budget exhausted before model dispatch (zero allowance blocked).");
     }
 
     const queuedAt = Date.now();
-    const release = await reserveProviderRequest(candidate, params.signal);
+    const release = await reserveProviderRequest(candidate, params.signal, { readOnly: params.readOnly });
     const attemptAbort = new AbortController();
     let timedOut = false;
+    let pending429BackoffMs = 0;
     const onParentAbort = () => attemptAbort.abort(params.signal.reason);
     params.signal.addEventListener("abort", onParentAbort, { once: true });
     const timer = setTimeout(() => {
@@ -181,9 +195,15 @@ export async function callSubagentModel(params: {
       phase = "request";
       const candidateWindow = params.contextWindowByModel?.get(candidate) ?? params.contextWindow;
       const requestedOutCap =
-        remainingBudgetTokens !== null
-          ? Math.min(params.maxTokens, Math.max(1, remainingBudgetTokens))
-          : params.maxTokens;
+        isGraceSynthesis
+          ? Math.min(
+              params.maxTokens,
+              1_536,
+              availableSynthesisTokens !== null ? Math.max(1, availableSynthesisTokens) : 1_536
+            )
+          : remainingBudgetTokens !== null
+            ? Math.min(params.maxTokens, Math.max(1, remainingBudgetTokens))
+            : params.maxTokens;
       const fitted = fitMessagesToModelBudget({
         model: candidate,
         messages: params.messages,
@@ -197,7 +217,7 @@ export async function callSubagentModel(params: {
         fitted.effectiveMaxOutputTokens !== null
           ? Math.min(requestedOutCap, fitted.effectiveMaxOutputTokens)
           : requestedOutCap;
-      if (remainingBudgetTokens !== null) {
+      if (remainingBudgetTokens !== null && !isGraceSynthesis) {
         const roomInReservation = remainingBudgetTokens - fittedInputTokens;
         if (roomInReservation <= 0) {
           effectiveMaxTokens = Math.min(effectiveMaxTokens, Math.max(1, Math.floor(remainingBudgetTokens * 0.25)));
@@ -236,9 +256,9 @@ export async function callSubagentModel(params: {
       const fallbackReason = requestedModel !== candidate ? `Failover from ${requestedModel} to ${candidate}` : null;
       if (params.teamBudget) {
         params.teamBudget.recordUsage({
-          reservationId: params.reservationId ?? null,
+          reservationId: isGraceSynthesis ? null : (params.reservationId ?? null),
           childId: params.childId ?? null,
-          phase: "child",
+          phase: isGraceSynthesis ? "synthesis" : "child",
           publicRequestId,
           inputTokens: hasMeasuredUsage ? usage.prompt_tokens! : fittedInputTokens,
           outputTokens: hasMeasuredUsage ? usage.completion_tokens! : estOutTokens,
@@ -342,11 +362,38 @@ export async function callSubagentModel(params: {
         throw lastErr;
       }
       const info = isRateLimitOrRetryableError(lastErr);
-      if (timedOut || info.retryable) markModelTemporarilyUnavailable(candidate);
+      // If this was the sole candidate and hit a transient 429, schedule one short jittered backoff retry
+      // AFTER releasing the provider slot in `finally` so we never hold a slot while sleeping.
+      if (
+        !params.signal.aborted &&
+        idx === candidates.length - 1 &&
+        failureKind === "rate_limit" &&
+        candidates.length === 1 &&
+        !retried429
+      ) {
+        retried429 = true;
+        pending429BackoffMs = 1_200 + Math.floor(Math.random() * 800);
+      } else if (timedOut || info.retryable) {
+        markModelTemporarilyUnavailable(candidate);
+      }
     } finally {
       release();
       clearTimeout(timer);
       params.signal.removeEventListener("abort", onParentAbort);
+    }
+    if (pending429BackoffMs > 0 && !params.signal.aborted) {
+      await new Promise<void>((resolve) => {
+        const onAb = () => { clearTimeout(t); resolve(); };
+        const t = setTimeout(() => {
+          params.signal.removeEventListener("abort", onAb);
+          resolve();
+        }, pending429BackoffMs);
+        params.signal.addEventListener("abort", onAb, { once: true });
+      });
+      if (!params.signal.aborted) {
+        idx -= 1;
+        continue;
+      }
     }
   }
   throw lastErr instanceof Error ? lastErr : new Error("Sub-agent model failed");

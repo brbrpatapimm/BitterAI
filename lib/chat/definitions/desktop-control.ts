@@ -46,6 +46,7 @@ export function buildDesktopControlTools(): OpenAI.Chat.Completions.ChatCompleti
               enum: [
                 "list_apps",
                 "list_tabs",
+                "open_virtual_browser",
                 "enable_browser_cdp",
                 "search_youtube",
                 "navigate_url",

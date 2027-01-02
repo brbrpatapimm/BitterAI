@@ -26,6 +26,7 @@ export type { GuardToolCallCheck, LoopGuardMode };
 export class ToolLoopBreaker {
   private exactCounts = new Map<string, number>();
   private writeCounts = new Map<string, number>();
+  private consecutiveWriteErrorsPerFile = new Map<string, number>();
   private readsPerFile = new Map<string, number>();
   private visitedListTargets = new Set<string>();
   private visitedReadTargets = new Set<string>();
@@ -36,6 +37,7 @@ export class ToolLoopBreaker {
   private mediaHuntCalls = 0;
   private consecutiveWebSearches = 0;
   private totalWebCalls = 0;
+  private consecutiveWebErrors = 0;
   private falseLoopBreaks = 0;
   private mode: LoopGuardMode = "edit";
   private readonly maxExactRepeats: number;
@@ -339,14 +341,67 @@ export class ToolLoopBreaker {
   private checkFileChurn(toolName: string, resolvedTargetPath?: string): GuardToolCallCheck | null {
     if ((toolName !== "edit_file" && toolName !== "write_file") || !resolvedTargetPath) return null;
     const normPath = path.normalize(resolvedTargetPath).toLowerCase();
-    const nextWrites = (this.writeCounts.get(normPath) ?? 0) + 1;
-    this.writeCounts.set(normPath, nextWrites);
-    if (nextWrites <= this.maxFileChurn) return null;
+    const curWrites = this.writeCounts.get(normPath) ?? 0;
+    const nextWrites = curWrites + 1;
+    if (nextWrites <= this.maxFileChurn) {
+      this.writeCounts.set(normPath, nextWrites);
+      return null;
+    }
     return {
       allowed: false,
       reason: "file_churn",
-      message: `LOOP BREAKER: '${resolvedTargetPath}' has been modified ${nextWrites} times in this turn. Combine remaining edits into ONE atomic batch \`edit_file(path, edits=[...])\` call or verify with \`preview_web\`.`,
+      message: `LOOP BREAKER: '${resolvedTargetPath}' has been modified ${curWrites} times in this turn (cap ${this.maxFileChurn}). Combine remaining edits into ONE atomic batch \`edit_file(path, edits=[...])\` call or verify with \`preview_web\`.`,
     };
+  }
+
+  /**
+   * Rolls back dedupe, web-budget, and file-churn counters when a tool fails with a
+   * transient/runtime error (not a policy block), preventing failed calls from being
+   * falsely labeled `ALREADY_IN_CONTEXT`, exhausting web budgets, or deadlocking `edit_file`.
+   */
+  rollbackFailedCall(toolName: string, rawArgs: string, resolvedTargetPath?: string): void {
+    const exactKey = `${toolName}::${this.normalizeArgs(rawArgs)}`;
+    const isStaticReadOnly =
+      STATIC_READONLY_DEDUPE_TOOLS.has(toolName) || STATIC_MCP_EXPLORATION_RE.test(toolName);
+    if (isStaticReadOnly) {
+      const cur = this.exactCounts.get(exactKey) ?? 0;
+      if (cur <= 1) this.exactCounts.delete(exactKey);
+      else this.exactCounts.set(exactKey, cur - 1);
+    }
+    if (toolName === "edit_file" || toolName === "write_file") {
+      const targetPath = resolvedTargetPath || extractTargetPathFromArgs(rawArgs);
+      if (targetPath) {
+        const normPath = path.normalize(targetPath).toLowerCase();
+        const errStreak = (this.consecutiveWriteErrorsPerFile.get(normPath) ?? 0) + 1;
+        this.consecutiveWriteErrorsPerFile.set(normPath, errStreak);
+        // Roll back up to 4 consecutive failed writes per file so transient target mismatches
+        // never lock out the file, while genuine infinite edit loops still trip eventually.
+        if (errStreak <= 4) {
+          const curWrites = this.writeCounts.get(normPath) ?? 0;
+          if (curWrites <= 1) this.writeCounts.delete(normPath);
+          else this.writeCounts.set(normPath, curWrites - 1);
+        }
+      }
+    }
+    if (toolName === "web_search" || toolName === "scrape_url" || toolName === "crawl_site") {
+      this.consecutiveWebErrors += 1;
+      // Still cap runaway error loops after 6 consecutive failed web calls
+      if (this.consecutiveWebErrors <= 6) {
+        this.totalWebCalls = Math.max(0, this.totalWebCalls - 1);
+        if (toolName === "web_search") {
+          this.consecutiveWebSearches = Math.max(0, this.consecutiveWebSearches - 1);
+        }
+      }
+    }
+  }
+
+  recordSuccessfulWebCall(toolName: string, resolvedTargetPath?: string): void {
+    if (toolName === "web_search" || toolName === "scrape_url" || toolName === "crawl_site") {
+      this.consecutiveWebErrors = 0;
+    }
+    if ((toolName === "edit_file" || toolName === "write_file") && resolvedTargetPath) {
+      this.consecutiveWriteErrorsPerFile.delete(path.normalize(resolvedTargetPath).toLowerCase());
+    }
   }
 
   checkAndRecord(toolName: string, rawArgs: string, resolvedTargetPath?: string): GuardToolCallCheck {
@@ -370,7 +425,7 @@ export class ToolLoopBreaker {
       const readCapErr = this.checkReadFileCap(rawArgs, resolvedTargetPath);
       if (readCapErr) return readCapErr;
     }
-    if (toolName === "web_search" || toolName === "scrape_url") {
+    if (toolName === "web_search" || toolName === "scrape_url" || toolName === "crawl_site") {
       return this.checkWebResearch(toolName);
     }
 

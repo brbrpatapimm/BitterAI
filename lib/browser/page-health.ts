@@ -1,6 +1,6 @@
 import "server-only";
 
-import { getActiveBrowserCdpPort } from "./live-mirror-state";
+import { getActiveBrowserCdpPort, getLiveMirrorInternalState } from "./live-mirror-state";
 import { listCdpPageTabs, pickBestTab } from "./pool";
 import { CdpSession } from "./session";
 import { type CdpActionResult } from "./types";
@@ -45,9 +45,12 @@ export async function cdpCheckPageHealth(
   tabMatch?: string,
   port = getActiveBrowserCdpPort()
 ): Promise<CdpActionResult> {
-  const tabs = await listCdpPageTabs(port, true);
+  let tabs = await listCdpPageTabs(port, false);
+  if (tabs.length === 0) tabs = await listCdpPageTabs(port, true);
+  const activeTabId = getLiveMirrorInternalState().activeTabId;
   const tab =
     (tabMatch ? pickBestTab(tabs, tabMatch) : null) ??
+    (activeTabId ? tabs.find((t) => t.id === activeTabId) : null) ??
     tabs.find((t) => /localhost|127\.0\.0\.1|file:\/\//i.test(t.url)) ??
     tabs[0];
 

@@ -54,6 +54,27 @@ export const SCRAPE_URL_TOOL: OpenAI.Chat.Completions.ChatCompletionTool = {
   },
 };
 
+export const CRAWL_SITE_TOOL: OpenAI.Chat.Completions.ChatCompletionTool = {
+  type: "function",
+  function: {
+    name: "crawl_site",
+    description:
+      "Crawl a public site/docs path (robots.txt, sitemap, dedup, resumable SQLite progress) and return structured excerpts.",
+    parameters: {
+      type: "object",
+      properties: {
+        url: { type: "string", description: "Seed http(s):// URL." },
+        path_prefix: { type: "string", description: "Optional pathname prefix (e.g. '/docs/')." },
+        query: { type: "string", description: "Optional focus query to rank links." },
+        max_depth: { type: "number", description: "Depth 0-3 (default 2)." },
+        max_pages: { type: "number", description: "Max pages 1-30 (default 20)." },
+        resume_job_id: { type: "string", description: "Resume previous crawl jobId." },
+        delta_only: { type: "boolean", description: "Skip unchanged pages by content hash." },
+      },
+    },
+  },
+};
+
 export const REVERSE_IMAGE_SEARCH_TOOL: OpenAI.Chat.Completions.ChatCompletionTool = {
   type: "function",
   function: {

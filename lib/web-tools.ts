@@ -31,4 +31,6 @@ export { tryExtractSocialPublicContent } from "./web/scrape-social";
 
 export { scrapeWebUrl } from "./web/scrape";
 
+export { crawlSite, type CrawlSiteOptions, type CrawlSiteResult } from "./web/crawler";
+
 export { reverseImageSearch } from "./web/reverse-image";

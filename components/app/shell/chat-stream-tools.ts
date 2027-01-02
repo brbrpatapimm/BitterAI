@@ -49,6 +49,38 @@ export function createToolEvents(effects: ChatStreamEffects, run: StreamRun): Re
         }));
       }
     },
+    virtual_browser_open(payload) {
+      // Open right pane reliably even on the very first turn of a brand-new conversation
+      if (isViewingThisStream() || run.resolvedConvId === null) {
+        setShowEditor(true);
+        setRightTab("browser");
+      }
+      if (typeof window !== "undefined" && payload && typeof payload === "object") {
+        const url = typeof payload.url === "string" ? payload.url.trim() : "";
+        const openNewTab = Boolean(payload.openNewTab);
+        if (url) {
+          const cmd = { url, openNewTab, at: Date.now() };
+          (window as unknown as Record<string, unknown>).__bitterPendingVbCommand = cmd;
+          window.dispatchEvent(new CustomEvent("bitter:vb-command", { detail: cmd }));
+        }
+      }
+    },
+    virtual_browser_activity(payload) {
+      if (typeof window !== "undefined" && payload && typeof payload === "object") {
+        window.dispatchEvent(new CustomEvent("bitter:vb-ai-activity", { detail: payload }));
+      }
+    },
+    virtual_browser_item(payload) {
+      const vbItem = payload as unknown as import("@/lib/types").VirtualBrowserToolItem;
+      if (vbItem && vbItem.kind === "virtual_browser" && vbItem.id) {
+        updateConvStream(run.streamKey, (cur) => ({
+          ...cur,
+          tools: cur.tools.some((t) => t.id === vbItem.id)
+            ? cur.tools
+            : [...cur.tools, vbItem],
+        }));
+      }
+    },
     oauth_connection(payload) {
       const oauthItem = payload as unknown as import("@/lib/types").OAuthConnectionCardItem;
       if (oauthItem && oauthItem.kind === "oauth_connection" && oauthItem.resourceUrl) {

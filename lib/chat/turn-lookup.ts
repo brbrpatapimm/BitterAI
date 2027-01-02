@@ -37,7 +37,7 @@ export async function loadChatWorkspace({
       conversationId
         ? auth.db
             .from("conversations")
-            .select("id, workspace_id, model_preset")
+            .select("id, workspace_id, title, model_preset")
             .eq("id", conversationId)
             .eq("user_id", auth.userId)
             .maybeSingle()
@@ -88,12 +88,16 @@ export async function loadChatWorkspace({
     return { convLookup, wsLookup, profLookup, priorHistoryLookup, fileLookup, liveCatalog, mcpBindings };
   };
   const { convLookup, wsLookup, profLookup, priorHistoryLookup, fileLookup, liveCatalog, mcpBindings } = await fetchWorkspaceInputs();
+  let existingConversationTitle: string | undefined;
   if (conversationId) {
     const conv = convLookup.data;
     if (!conv) {
       return NextResponse.json({ error: "Conversation not found" }, { status: 404 });
     }
     workspaceId = conv.workspace_id;
+    if (typeof conv.title === "string" && conv.title.trim()) {
+      existingConversationTitle = conv.title.trim();
+    }
   }
 
   let resolvedWs = wsLookup.data;
@@ -136,6 +140,7 @@ export async function loadChatWorkspace({
   return {
     workspaceId,
     workspaceName,
+    existingConversationTitle,
     effectivePreset,
     fileRows,
     priorHistoryRows,

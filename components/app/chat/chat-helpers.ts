@@ -1,6 +1,26 @@
 import { diffLines } from "diff";
 import type { SlashCommandItem } from "@/components/app/composer-autocomplete";
 
+const LEAKED_GOAL_MARKER_DISPLAY_RE =
+  /`?<!?--\s*GOAL(?:_[A-Z0-9_]+)?(?:\s*:(?:[^\r\n<>`-]|-(?!-?>)){0,160})?\s*(?:-->|→)?`?/gi;
+
+export function stripLeakedGoalMarkersForDisplay(md: string): string {
+  if (!md || !/<!?--\s*goal/i.test(md)) return md;
+  // Preserve fenced code blocks untouched; strip any leaked GOAL sentinel outside fences
+  const parts = md.split(/(```[\s\S]*?```)/g);
+  return parts
+    .map((part, idx) =>
+      idx % 2 === 1
+        ? part
+        : part
+            .replace(LEAKED_GOAL_MARKER_DISPLAY_RE, "")
+            .replace(/[ \t]+\n/g, "\n")
+            .replace(/\n{3,}/g, "\n\n")
+    )
+    .join("")
+    .trimEnd();
+}
+
 export function encodeSpacesInFileLinks(md: string): string {
   if (!md || !md.includes("file:///")) return md;
   return md.replace(/\]\((file:\/\/\/[^)\r\n]+)\)/g, (_, rawUrl: string) => {

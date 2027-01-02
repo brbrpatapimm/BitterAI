@@ -35,8 +35,15 @@ export async function prepareChatTurn(auth: AuthContext, data: ChatRequestPayloa
   }
 
   const setup = { ...common, ...context, ...model };
-  const contextBlocks = loadTurnContextBlocks({ ...setup, ownerId: auth.userId });
   const catalog = prepareTurnCatalog(setup);
+  const connectedMcpNames = Array.from(
+    new Set(catalog.activeMcpBindings.map((b) => b.server.name).filter(Boolean))
+  );
+  const contextBlocks = loadTurnContextBlocks({
+    ...setup,
+    ownerId: auth.userId,
+    connectedMcpNames,
+  });
   const blocks = await buildTurnPromptBlocks({ ...setup, ...contextBlocks, ...catalog });
   const { systemPrompt } = buildSystemPrompt({
     ...setup,

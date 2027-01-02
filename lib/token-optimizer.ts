@@ -84,6 +84,9 @@ const CODING_EXCLUDED_TOOLS = new Set([
   "capture_screenshot",
   "schedule_automation",
   "reverse_image_search",
+  "virtual_browser",
+  "open_virtual_browser",
+  "crawl_site",
 ]);
 
 /**
@@ -288,6 +291,7 @@ const CLI_BRIDGE_MODEL_RE = /^(?:antigravity|gemini-cli|claude-cli|codex-cli)::/
 export const PRIVACY_BLOCKED_WEB_TOOLS = new Set([
   "web_search",
   "scrape_url",
+  "crawl_site",
   "deep_research",
   "reverse_image_search",
   "generate_image",
@@ -350,7 +354,10 @@ export interface LazyMcpBindingLike {
  * (~1-2 tokens/tool, 85-90% smaller than full JSON schemas) with zero language regexes,
  * letting the LLM call `load_mcp_tools(server)` on demand or invoke any `mcp__*` tool directly.
  */
-export function buildLazyMcpDirectoryPrompt(bindings: LazyMcpBindingLike[]): string {
+export function buildLazyMcpDirectoryPrompt(
+  bindings: LazyMcpBindingLike[],
+  unavailableByServerId?: ReadonlyMap<string, string>
+): string {
   if (bindings.length === 0) return "";
   const byServer = new Map<string, { id: string; name: string; tools: string[]; instructions?: string }>();
   for (const b of bindings) {
@@ -374,6 +381,13 @@ export function buildLazyMcpDirectoryPrompt(bindings: LazyMcpBindingLike[]): str
   ];
   const sortedServers = Array.from(byServer.values()).sort((a, b) => a.id.localeCompare(b.id));
   for (const srv of sortedServers) {
+    const blockedReason = unavailableByServerId?.get(srv.id);
+    if (blockedReason) {
+      lines.push(
+        `- ${srv.id} (${srv.name}): [UNAVAILABLE: ${blockedReason} — do NOT call ${srv.name} MCP tools; use virtual_browser on the website instead]`
+      );
+      continue;
+    }
     const sortedNames = [...srv.tools].sort();
     lines.push(`- ${srv.id} (${srv.name}, ${sortedNames.length} tools): ${sortedNames.join(", ")}`);
   }

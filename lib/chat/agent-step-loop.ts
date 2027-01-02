@@ -131,6 +131,9 @@ export async function runAgentSteps(context: RunAgentStepsInput) {
     if (stepProgress.stepText.trim()) {
       turnProgress.lastStepText = stepProgress.stepText;
     }
+    if (stepProgress.stepRawText.trim()) {
+      turnProgress.lastStepRawText = stepProgress.stepRawText;
+    }
 
     const calls = normalizeToolCalls(Array.from(toolCallMap.values()));
     if (isFinalWrapUpStep) {

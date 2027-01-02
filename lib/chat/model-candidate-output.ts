@@ -44,6 +44,7 @@ export function finishCandidateOutput({
     }
   };
   recoverUnstructuredToolCalls();
+  stepProgress.stepRawText = sanitizer.rawText;
   stepProgress.stepAcpNativeToolRejected = sanitizer.rawText.includes(
     ACP_NATIVE_TOOL_REJECTED_MARKER
   );

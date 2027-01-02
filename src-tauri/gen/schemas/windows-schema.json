@@ -177,6 +177,12 @@
       "description": "Permission identifier",
       "oneOf": [
         {
+          "description": "Enables the close_in_app_browser command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-close-in-app-browser",
+          "markdownDescription": "Enables the close_in_app_browser command without any pre-configured scope."
+        },
+        {
           "description": "Enables the focus_main_window command without any pre-configured scope.",
           "type": "string",
           "const": "allow-focus-main-window",
@@ -195,6 +201,12 @@
           "markdownDescription": "Enables the open_desktop_auth command without any pre-configured scope."
         },
         {
+          "description": "Enables the open_in_app_browser command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-open-in-app-browser",
+          "markdownDescription": "Enables the open_in_app_browser command without any pre-configured scope."
+        },
+        {
           "description": "Enables the open_in_explorer command without any pre-configured scope.",
           "type": "string",
           "const": "allow-open-in-explorer",
@@ -211,6 +223,72 @@
           "type": "string",
           "const": "allow-run-local-command",
           "markdownDescription": "Enables the run_local_command command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the vb_close_tab command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-vb-close-tab",
+          "markdownDescription": "Enables the vb_close_tab command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the vb_create_tab command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-vb-create-tab",
+          "markdownDescription": "Enables the vb_create_tab command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the vb_ensure_tab command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-vb-ensure-tab",
+          "markdownDescription": "Enables the vb_ensure_tab command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the vb_get_state command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-vb-get-state",
+          "markdownDescription": "Enables the vb_get_state command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the vb_history command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-vb-history",
+          "markdownDescription": "Enables the vb_history command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the vb_navigate command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-vb-navigate",
+          "markdownDescription": "Enables the vb_navigate command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the vb_reset_all command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-vb-reset-all",
+          "markdownDescription": "Enables the vb_reset_all command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the vb_select_tab command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-vb-select-tab",
+          "markdownDescription": "Enables the vb_select_tab command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the vb_set_ai_overlay command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-vb-set-ai-overlay",
+          "markdownDescription": "Enables the vb_set_ai_overlay command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the vb_set_bounds command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-vb-set-bounds",
+          "markdownDescription": "Enables the vb_set_bounds command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the vb_set_visible command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-vb-set-visible",
+          "markdownDescription": "Enables the vb_set_visible command without any pre-configured scope."
         },
         {
           "description": "Enables the window_close command without any pre-configured scope.",
@@ -249,6 +327,12 @@
           "markdownDescription": "Enables the window_toggle_maximize command without any pre-configured scope."
         },
         {
+          "description": "Denies the close_in_app_browser command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-close-in-app-browser",
+          "markdownDescription": "Denies the close_in_app_browser command without any pre-configured scope."
+        },
+        {
           "description": "Denies the focus_main_window command without any pre-configured scope.",
           "type": "string",
           "const": "deny-focus-main-window",
@@ -267,6 +351,12 @@
           "markdownDescription": "Denies the open_desktop_auth command without any pre-configured scope."
         },
         {
+          "description": "Denies the open_in_app_browser command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-open-in-app-browser",
+          "markdownDescription": "Denies the open_in_app_browser command without any pre-configured scope."
+        },
+        {
           "description": "Denies the open_in_explorer command without any pre-configured scope.",
           "type": "string",
           "const": "deny-open-in-explorer",
@@ -283,6 +373,72 @@
           "type": "string",
           "const": "deny-run-local-command",
           "markdownDescription": "Denies the run_local_command command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the vb_close_tab command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-vb-close-tab",
+          "markdownDescription": "Denies the vb_close_tab command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the vb_create_tab command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-vb-create-tab",
+          "markdownDescription": "Denies the vb_create_tab command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the vb_ensure_tab command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-vb-ensure-tab",
+          "markdownDescription": "Denies the vb_ensure_tab command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the vb_get_state command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-vb-get-state",
+          "markdownDescription": "Denies the vb_get_state command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the vb_history command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-vb-history",
+          "markdownDescription": "Denies the vb_history command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the vb_navigate command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-vb-navigate",
+          "markdownDescription": "Denies the vb_navigate command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the vb_reset_all command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-vb-reset-all",
+          "markdownDescription": "Denies the vb_reset_all command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the vb_select_tab command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-vb-select-tab",
+          "markdownDescription": "Denies the vb_select_tab command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the vb_set_ai_overlay command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-vb-set-ai-overlay",
+          "markdownDescription": "Denies the vb_set_ai_overlay command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the vb_set_bounds command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-vb-set-bounds",
+          "markdownDescription": "Denies the vb_set_bounds command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the vb_set_visible command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-vb-set-visible",
+          "markdownDescription": "Denies the vb_set_visible command without any pre-configured scope."
         },
         {
           "description": "Denies the window_close command without any pre-configured scope.",

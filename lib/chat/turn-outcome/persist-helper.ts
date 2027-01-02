@@ -16,6 +16,28 @@ const ALREADY_SATISFIED_RE =
 const CONDITIONAL_FIX_PROMPT_RE =
   /\b(fix\s+(?:any|every|all|the)?\s*failing|fix\s+any\b|if\s+(?:any|needed|failing)|until\s+(?:all\s+tests?\s+pass|completely\s+green|green)|perbaiki\s+(?:jika|kalau|yang\s+gagal))\b/i;
 
+const UNVERIFIED_HANDOFF_RE =
+  /\b(?:belum\s+(?:terverifikasi|menyala|online|berjalan|selesai(?:\s+dijalankan)?|lengkap|dijalankan|terambil|termuat)|masih\s+tertahan|gagal\s+dimuat|terblokir\s+pada\s+turn\s+ini|perlu\s+diverifikasi\s+ulang|dihentikan\s+secara\s+aman|kill[- ]?switch\s+aktif|sedang\s+proses\s+deploy|masih\s+proses\s+deploy|masih\s+menampilkan\s+versi\s+lama|deployment\s+is\s+(?:still\s+)?(?:pending|building|queued)|still\s+deploying|not\s+yet\s+verified|cannot\s+verify\s+yet|still\s+blocked\s+(?:by|on)|failed\s+to\s+load|incomplete\s+due\s+to|aksi\s+anda\s*:|action\s+required\s*:)\b/i;
+
+function hasPausedVirtualBrowserItem(items: AgentToolItem[]): boolean {
+  return items.some((i) => i.kind === "virtual_browser" && i.status === "paused");
+}
+
+function hasPendingImplicitAskUser(items: AgentToolItem[]): boolean {
+  return items.some(
+    (i) => i.kind === "ask_user" && i.id.startsWith("ask_auto_") && i.status === "pending"
+  );
+}
+
+function hasExecutedActionTool(items: AgentToolItem[], toolTurn?: ToolTurnState): boolean {
+  return (
+    (toolTurn?.nonEditToolsTotal ?? 0) > 0 ||
+    items.some(
+      (i) => i.kind === "virtual_browser" || i.kind === "run_command" || i.kind === "mcp_tool"
+    )
+  );
+}
+
 function resolveVerificationEvidence(
   toolTurn: ToolTurnState,
   currentFingerprint: string | null,
@@ -44,10 +66,11 @@ function resolveVerificationEvidence(
 
 function summarizeToolCounts(
   collectedToolItems: AgentToolItem[],
-  failedEditAttempts: number
+  failedEditAttempts: number,
+  extraToolCounts?: { total: number; failed: number }
 ): { total: number; succeeded: number; failed: number } {
-  let total = 0;
-  let failed = failedEditAttempts;
+  let total = extraToolCounts?.total ?? 0;
+  let failed = failedEditAttempts + (extraToolCounts?.failed ?? 0);
   for (const item of collectedToolItems) {
     if (item.kind === "write_file") {
       total += 1;
@@ -306,6 +329,9 @@ export function buildPersistedTurnOutcome(params: {
   );
 
   const hadUiReferences = collectedToolItems.some((i) => i.kind === "ui_references");
+  const hadVirtualBrowserAction =
+    (toolTurn.virtualBrowserTotal ?? 0) > 0 ||
+    collectedToolItems.some((i) => i.kind === "virtual_browser");
   const shellFileMutation = hasSuccessfulShellFileMutation(collectedToolItems);
   const taskKind = classifyTurnTaskKind({
     message,
@@ -316,6 +342,7 @@ export function buildPersistedTurnOutcome(params: {
     hadShellFileMutation: shellFileMutation,
     hadVerification: verification.ranAt !== null,
     hadUiReferences,
+    hadVirtualBrowserAction,
   });
   const partialDetails = buildPartialDetails(toolTurn, turnProgress, appliedCount);
 
@@ -327,7 +354,10 @@ export function buildPersistedTurnOutcome(params: {
     patches: patchInspect.manifest,
     verification,
     testIntegrity,
-    toolSummary: summarizeToolCounts(collectedToolItems, failedEdits),
+    toolSummary: summarizeToolCounts(collectedToolItems, failedEdits, {
+      total: toolTurn.virtualBrowserTotal ?? 0,
+      failed: toolTurn.virtualBrowserFailed ?? 0,
+    }),
     partialDetails,
     terminalLockedAt: new Date().toISOString(),
   };
@@ -359,8 +389,28 @@ export function buildPersistedTurnOutcome(params: {
     hasConflict: Boolean(toolTurn.hadCheckpointConflict),
     conflictDetail: toolTurn.lastConflictDetail ?? null,
     blockedReason:
-      appliedCount === 0 && (toolTurn.blockedByPolicyCount ?? 0) > 0
-        ? toolTurn.lastPolicyBlockReason || "Blocked by active user instruction."
+      hasPausedVirtualBrowserItem(collectedToolItems)
+        ? "Built-in Browser paused awaiting user action."
+        : appliedCount === 0 && (toolTurn.blockedByPolicyCount ?? 0) > 0
+          ? toolTurn.lastPolicyBlockReason || "Blocked by active user instruction."
+          : null,
+    partial: Boolean(toolTurn.hadDesktopKillSwitch),
+    unverifiedReason:
+      appliedCount === 0 && verification.status !== "passed"
+        ? toolTurn.hadDesktopKillSwitch
+          ? "Desktop control halted by kill-switch before completion."
+          : (toolTurn.nonEditToolsTotal ?? 0) > 0 &&
+              (toolTurn.nonEditToolsFailed ?? 0) >= (toolTurn.nonEditToolsTotal ?? 0)
+            ? "All web/browser verification tools failed on this turn."
+            : toolTurn.unrecoveredLoopBreaker
+              ? "Loop breaker intervened before all steps could be verified."
+              : hasExecutedActionTool(collectedToolItems, toolTurn) &&
+                  UNVERIFIED_HANDOFF_RE.test(toolTurn.assistantText)
+                ? "Browser/research flow is incomplete or not yet verified."
+                : hasExecutedActionTool(collectedToolItems, toolTurn) &&
+                    hasPendingImplicitAskUser(collectedToolItems)
+                  ? "Waiting on user confirmation before completing the next step."
+                  : null
         : null,
     partialDetails,
     verification,

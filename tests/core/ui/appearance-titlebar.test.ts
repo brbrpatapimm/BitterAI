@@ -45,3 +45,89 @@ test("light-mode-and-top-right-titlebar: ThemeToggle persists appearance, Worksp
     "SettingsDialog must sync with APPEARANCE_EVENT and update appearance outside React setState updater"
   );
 });
+
+test("appearance-surface-popover-and-antigravity-sidebar: hex sanitization, surface RGB CSS vars, Ref 03 popover, Antigravity sidebar palette", async () => {
+  const {
+    normalizeHexColor,
+    sanitizeSurfaceColors,
+    hexToRgb,
+    rgbToHex,
+    rgbToHsv,
+    hsvToRgb,
+    hexRelativeLuminance,
+  } = await import("@/lib/appearance/color-math");
+
+  // Strict hex sanitization blocks CSS injection and accepts valid 3/6 hex
+  assert.equal(normalizeHexColor("#ABC"), "#aabbcc");
+  assert.equal(normalizeHexColor(" #0e1014 "), "#0e1014");
+  assert.equal(normalizeHexColor("red; background: url(evil)"), null);
+  assert.equal(normalizeHexColor("#12345"), null);
+  assert.equal(normalizeHexColor(null), null);
+
+  const sanitized = sanitizeSurfaceColors({
+    topbar: "#111214",
+    sidebar: "#0c0d10",
+    workspace: "expression(alert(1))",
+    overview: "#16181c",
+    unknownZone: "#ffffff",
+  });
+  assert.deepEqual(sanitized, {
+    topbar: "#111214",
+    sidebar: "#0c0d10",
+    overview: "#16181c",
+  });
+
+  // RGB <-> HSV roundtrip integrity
+  const rgb = hexToRgb("#3b82f6");
+  assert.deepEqual(rgb, { r: 59, g: 130, b: 246 });
+  assert.equal(rgbToHex(rgb.r, rgb.g, rgb.b), "#3b82f6");
+  const hsv = rgbToHsv(rgb.r, rgb.g, rgb.b);
+  const back = hsvToRgb(hsv.h, hsv.s, hsv.v);
+  assert.ok(Math.abs(back.r - rgb.r) <= 2 && Math.abs(back.g - rgb.g) <= 2 && Math.abs(back.b - rgb.b) <= 2);
+
+  // Relative luminance check for adaptive sidebar contrast
+  assert.ok(hexRelativeLuminance("#0a0a0c") < 0.05);
+  assert.ok(hexRelativeLuminance("#f5f5f7") > 0.85);
+
+  // Ref 03 Anchored Floating Popover wiring in AppearanceTab
+  const appearanceTabSrc = fs.readFileSync(
+    path.resolve(root, "components/app/settings/appearance-tab.tsx"),
+    "utf8"
+  );
+  const popoverSrc = fs.readFileSync(
+    path.resolve(root, "components/app/settings/surface-palette-popover.tsx"),
+    "utf8"
+  );
+  const pickerSrc = fs.readFileSync(
+    path.resolve(root, "components/app/settings/surface-color-picker.tsx"),
+    "utf8"
+  );
+  assert.ok(
+    appearanceTabSrc.includes("<SurfacePalettePopover") &&
+    popoverSrc.includes("<PopoverTrigger") &&
+    popoverSrc.includes("<PopoverContent") &&
+    popoverSrc.includes("Edit palette") &&
+    popoverSrc.includes("<SurfaceColorPickerPanel") &&
+    pickerSrc.includes("bitter-rgb-slider"),
+    "AppearanceTab must render Ref 03 Anchored Floating Popover with Edit palette trigger and RGB studio"
+  );
+
+  // Antigravity sidebar monochrome font color ramp in globals.css & sidebar components
+  const globalsCss = fs.readFileSync(path.resolve(root, "app/globals.css"), "utf8");
+  const sidebarSrc = fs.readFileSync(path.resolve(root, "components/app/sidebar.tsx"), "utf8");
+  const treeSrc = fs.readFileSync(path.resolve(root, "components/app/sidebar/workspace-tree.tsx"), "utf8");
+  assert.ok(
+    globalsCss.includes("--sidebar-nav-fg: #cccccc;") &&
+    globalsCss.includes("--sidebar-convo-fg: #9d9d9d;") &&
+    globalsCss.includes("--sidebar-folder-fg: #7b7b7b;") &&
+    globalsCss.includes("--sidebar-active-bg:") &&
+    globalsCss.includes("--sidebar-hover-bg:") &&
+    globalsCss.includes(".bitter-rgb-slider") &&
+    sidebarSrc.includes("--sidebar-nav-fg") &&
+    sidebarSrc.includes("--sidebar-section-fg") &&
+    sidebarSrc.includes("--sidebar-active-bg") &&
+    treeSrc.includes("--sidebar-folder-fg") &&
+    treeSrc.includes("--sidebar-convo-fg"),
+    "Sidebar must implement the Antigravity 3-tier monochrome font color hierarchy with adaptive active/hover pills"
+  );
+});

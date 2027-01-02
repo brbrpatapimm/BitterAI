@@ -1,5 +1,8 @@
 import "server-only";
 
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import {
   getLocalFileReadCacheStats,
   invalidateLocalFileReadCache,
@@ -96,6 +99,48 @@ export function trimIdleRuntimeMemory(aggressive = false): {
   };
 }
 
+const LEGACY_VERSIONED_CACHE_FAMILIES: RegExp[] = [
+  /^bitter-app-worker-v(\d+)\.ps1$/i,
+  /^BitterAppControlV(\d+)\.dll$/i,
+  /^BitterScreenNativeV?(\d*)\.dll$/i,
+];
+
+/**
+ * Removes superseded versioned worker scripts & native helper DLLs in `~/.bitter-ai/cache`
+ * while always preserving the highest/active version of each family.
+ */
+export function pruneLegacyCacheArtifacts(cacheDir?: string): number {
+  let removed = 0;
+  try {
+    const dir = cacheDir || path.join(process.env.BITTER_DATA_DIR || path.join(os.homedir(), ".bitter-ai"), "cache");
+    if (!fs.existsSync(dir)) return 0;
+    const entries = fs.readdirSync(dir);
+    for (const familyRe of LEGACY_VERSIONED_CACHE_FAMILIES) {
+      const matched = entries
+        .map((name) => {
+          const m = familyRe.exec(name);
+          if (!m) return null;
+          const ver = m[1] ? Number.parseInt(m[1], 10) : 1;
+          return { name, ver: Number.isFinite(ver) ? ver : 1 };
+        })
+        .filter((x): x is { name: string; ver: number } => x !== null)
+        .sort((a, b) => b.ver - a.ver);
+
+      for (const stale of matched.slice(1)) {
+        try {
+          fs.unlinkSync(path.join(dir, stale.name));
+          removed += 1;
+        } catch {
+          // Ignore locked DLL/script still loaded by another process
+        }
+      }
+    }
+  } catch {
+    // Non-fatal cache cleanup
+  }
+  return removed;
+}
+
 /**
  * Starts a lightweight `.unref()` periodic sweeper that evicts idle LSP instances
  * and shrinks open SQLite page caches without blocking process exit.
@@ -105,6 +150,7 @@ export function startIdleRuntimeSweeper(options?: {
   idleLspMs?: number;
 }): boolean {
   if (gRuntimeHygiene.__bitterIdleSweeperTimer) return false;
+  pruneLegacyCacheArtifacts();
   const intervalMs = Math.max(5_000, options?.intervalMs ?? DEFAULT_SWEEP_INTERVAL_MS);
   const idleLspMs = Math.max(30_000, options?.idleLspMs ?? DEFAULT_IDLE_LSP_TTL_MS);
 

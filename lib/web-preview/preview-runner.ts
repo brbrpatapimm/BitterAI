@@ -208,6 +208,8 @@ export async function previewWebPage(options: {
   fullPage?: boolean;
   waitMs?: number;
   interactions?: PreviewInteractionStep[];
+  signal?: AbortSignal;
+  timeoutMs?: number;
 }): Promise<PreviewWebPageResult> {
   const t0 = Date.now();
   const normalized = normalizePreviewTargetUrl(options.target, options.cwd);
@@ -228,13 +230,28 @@ export async function previewWebPage(options: {
     options.viewports && options.viewports.length > 0 ? options.viewports.slice(0, 3) : DEFAULT_VIEWPORTS;
   const fullPage = Boolean(options.fullPage);
   const waitMs = Math.max(200, Math.min(4000, Number(options.waitMs) || 650));
+  const overallTimeoutMs = Math.max(5_000, Math.min(90_000, Number(options.timeoutMs) || 45_000));
 
   let browser: WarmPreviewBrowserState | null = null;
   let tabId: string | null = null;
   let cdp: EphemeralCdpClient | null = null;
   let ephemeralServer: http.Server | null = null;
   let effectiveNavUrl = normalized.url;
+  let abortedReason: string | null = null;
+  const abortCdp = (reason: string) => {
+    if (!abortedReason) abortedReason = reason;
+    cdp?.close();
+  };
+  const onCallerAbort = () => abortCdp("Web preview aborted by caller.");
+  options.signal?.addEventListener("abort", onCallerAbort, { once: true });
+  const deadlineTimer = setTimeout(
+    () => abortCdp(`Web preview timed out after ${Math.round(overallTimeoutMs / 1000)}s.`),
+    overallTimeoutMs
+  );
   try {
+    if (options.signal?.aborted) {
+      return buildPreviewFailure(normalized.url, Date.now() - t0, "Web preview aborted by caller.", path.basename(exe));
+    }
     if (normalized.resolvedPath && /\.(?:html|htm)$/i.test(normalized.resolvedPath)) {
       try {
         const srv = await startEphemeralPreviewHttpServer(options.cwd, normalized.resolvedPath);
@@ -246,9 +263,12 @@ export async function previewWebPage(options: {
     }
 
     browser = await acquireWarmChromiumBrowser(exe);
+    if (abortedReason) throw new Error(abortedReason);
     const tab = await openWarmPreviewTab(browser.port);
     tabId = tab.id;
+    if (abortedReason) throw new Error(abortedReason);
     cdp = await EphemeralCdpClient.connect(tab.wsUrl);
+    if (abortedReason) throw new Error(abortedReason);
     await cdp.send("Page.enable");
     await cdp.send("Runtime.enable");
     await cdp.send("Network.enable");
@@ -257,6 +277,7 @@ export async function previewWebPage(options: {
     const stamp = Date.now();
     const results: ViewportAuditResult[] = [];
     for (let i = 0; i < viewports.length; i++) {
+      if (abortedReason) throw new Error(abortedReason);
       results.push(
         await captureViewportAudit(cdp, viewports[i], {
           effectiveNavUrl,
@@ -269,6 +290,7 @@ export async function previewWebPage(options: {
       );
     }
 
+    if (abortedReason) throw new Error(abortedReason);
     const interactionAudit = await runDesktopInteractionAudit(cdp, viewports, options.interactions);
     const summary = buildPreviewSummary(results, cdp, interactionAudit);
     pruneBitterTempArtifacts();
@@ -286,9 +308,11 @@ export async function previewWebPage(options: {
       summary,
     };
   } catch (err) {
-    const msg = err instanceof Error ? err.message : "Failed to render web preview";
+    const msg = abortedReason || (err instanceof Error ? err.message : "Failed to render web preview");
     return buildPreviewFailure(normalized.url, Date.now() - t0, msg, path.basename(exe), cdp);
   } finally {
+    clearTimeout(deadlineTimer);
+    options.signal?.removeEventListener("abort", onCallerAbort);
     cdp?.close();
     try {
       ephemeralServer?.close();

@@ -50,11 +50,20 @@ export const HIDDEN_BLOCK_PAIRS: Array<{ open: RegExp; close: RegExp }> = [
 ];
 
 export const STRAY_CONTROL_TAG_RE = new RegExp(
-  `<\\/?\\s*(?:(?:[｜|]\\s*){1,2}DSML\\s*(?:[｜|]\\s*){1,2}(?:function_calls|calls|invoke|parameter)|(?:bitter_acp_native_tool_rejected|context_summary|additional_metadata|system_message|ephemeral_message|user_request|think|thought|reasoning|tool_call|function_call|function|parameter|invoke))\\b[^>]*>`,
+  `(?:\`?<!?--\\s*GOAL(?:_[a-zA-Z0-9_]+)?(?:\\s*:(?:[^\\r\\n<>\`-]|-(?!-?>)){0,160})?\\s*(?:-->|→)\`?|<\\/?\\s*(?:(?:[｜|]\\s*){1,2}DSML\\s*(?:[｜|]\\s*){1,2}(?:function_calls|calls|invoke|parameter)|(?:bitter_acp_native_tool_rejected|context_summary|additional_metadata|system_message|ephemeral_message|user_request|think|thought|reasoning|tool_call|function_call|function|parameter|invoke))\\b[^>]*>)`,
   "gi"
 );
 
+export const TRAILING_TRUNCATED_GOAL_SENTINEL_RE =
+  /`?<!?--\s*GOAL(?:_[a-zA-Z0-9_]+)?(?:\s*:(?:[^\r\n<>`-]|-(?!-?>)){0,160})?\s*$/i;
+
 export const PARTIAL_OPEN_PREFIXES = [
+  "<!--",
+  "<--",
+  "<!-- goal",
+  "<-- goal",
+  "<!--goal",
+  "<--goal",
   "<bitter_acp",
   "</bitter_acp",
   "<context_summary",

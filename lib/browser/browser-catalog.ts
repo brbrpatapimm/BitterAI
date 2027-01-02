@@ -16,7 +16,7 @@ import {
   type BrowserId,
   type BrowserSkin,
 } from "./browser-skins";
-import { getCdpStatus, invalidateCdpTabsCache, sleep } from "./pool";
+import { fetchCdpHttp, getCdpStatus, invalidateCdpTabsCache, sleep } from "./pool";
 import { DEFAULT_CDP_PORT } from "./types";
 
 const execFileAsync = promisify(execFile);
@@ -111,7 +111,17 @@ async function listWindowsProcessPathsByName(processName: string): Promise<Set<s
   }
 }
 
-export async function detectInstalledBrowsers(): Promise<InstalledBrowserInfo[]> {
+const DETECT_CACHE_TTL_MS = 3_000;
+let detectedBrowsersCache: { ts: number; items: InstalledBrowserInfo[] } | null = null;
+
+export function resetDetectedBrowsersCache(): void {
+  detectedBrowsersCache = null;
+}
+
+export async function detectInstalledBrowsers(forceRefresh = false): Promise<InstalledBrowserInfo[]> {
+  if (!forceRefresh && detectedBrowsersCache && Date.now() - detectedBrowsersCache.ts < DETECT_CACHE_TTL_MS) {
+    return detectedBrowsersCache.items;
+  }
   const runningImages = await listRunningProcessImageNames();
   const candidates = BROWSER_SPECS.flatMap((spec) => {
     const exePath = findBrowserExecutableById(spec.id);
@@ -151,10 +161,12 @@ export async function detectInstalledBrowsers(): Promise<InstalledBrowserInfo[]>
     };
   });
 
-  return detected.sort((a, b) => {
+  const sorted = detected.sort((a, b) => {
     if (a.running !== b.running) return a.running ? -1 : 1;
     return SUPPORTED_BROWSER_IDS.indexOf(a.id) - SUPPORTED_BROWSER_IDS.indexOf(b.id);
   });
+  detectedBrowsersCache = { ts: Date.now(), items: sorted };
+  return sorted;
 }
 
 export function inferBrowserIdFromBanner(banner?: string | null): BrowserId {
@@ -165,6 +177,55 @@ export function inferBrowserIdFromBanner(banner?: string | null): BrowserId {
   if (raw.includes("brave")) return "brave";
   if (raw.includes("chrome")) return "chrome";
   return "chromium";
+}
+
+async function resolveWindowsListeningProcessPath(port: number): Promise<string | null> {
+  if (process.platform !== "win32") return null;
+  const safePort = validatePort(port);
+  try {
+    const script = `$ErrorActionPreference='SilentlyContinue'; $c = Get-NetTCPConnection -LocalPort ${safePort} -State Listen | Select-Object -First 1; if ($c) { (Get-Process -Id $c.OwningProcess).Path }`;
+    const encoded = Buffer.from(script, "utf16le").toString("base64");
+    const { stdout } = await execFileAsync(
+      "powershell.exe",
+      ["-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-EncodedCommand", encoded],
+      { encoding: "utf8", timeout: 2_000, windowsHide: true }
+    );
+    const clean = (stdout || "").trim().toLowerCase();
+    return clean ? path.normalize(clean) : null;
+  } catch {
+    return null;
+  }
+}
+
+export async function inferInstalledBrowserForPort(
+  port: number,
+  banner?: string | null
+): Promise<BrowserId> {
+  const fromBanner = inferBrowserIdFromBanner(banner);
+  if (fromBanner === "edge" || fromBanner === "opera" || fromBanner === "vivaldi" || fromBanner === "brave") {
+    return fromBanner;
+  }
+
+  const byPort = BROWSER_SPECS.find((s) => s.cdpPort === port);
+  if (byPort && port !== DEFAULT_CDP_PORT) {
+    return byPort.id;
+  }
+
+  // On port 9222, Brave reports "Chrome/..." for privacy; disambiguate via running installed browsers & listening owner path
+  const installed = await detectInstalledBrowsers(false);
+  const runningBrowsers = installed.filter((b) => b.running);
+  if (runningBrowsers.length === 1) {
+    return runningBrowsers[0]!.id;
+  }
+  const ownerPath = await resolveWindowsListeningProcessPath(port);
+  if (ownerPath) {
+    const matched = installed.find((b) => path.normalize(b.exePath).toLowerCase() === ownerPath);
+    if (matched) return matched.id;
+  }
+  if (runningBrowsers.some((b) => b.id === "brave") && !runningBrowsers.some((b) => b.id === "chrome")) {
+    return "brave";
+  }
+  return fromBanner;
 }
 
 function validatePort(port: number): number {
@@ -282,6 +343,8 @@ export async function launchOrRelaunchBrowserForCdp(
   );
 }
 
+export const DEFAULT_VIRTUAL_BROWSER_HOME_URL = "https://www.google.com";
+
 export async function launchIsolatedVirtualBrowserProcess(
   port = ISOLATED_CDP_PORT,
   preferredBrowserId?: BrowserId
@@ -310,29 +373,40 @@ export async function launchIsolatedVirtualBrowserProcess(
 
   const profileDir = path.join(getBitterDataDir(), "virtual-browser-profile");
   fs.mkdirSync(profileDir, { recursive: true });
+  const hasExistingProfile = fs.existsSync(path.join(profileDir, "Default", "Preferences"));
 
-  const child = spawn(
-    exePath,
-    [
-      "--headless=new",
-      "--disable-gpu",
-      "--window-size=1280,820",
-      "--no-first-run",
-      "--no-default-browser-check",
-      "--disable-background-networking",
-      `--remote-debugging-port=${safePort}`,
-      `--user-data-dir=${profileDir}`,
-      "about:blank",
-    ],
-    { stdio: "ignore", windowsHide: true }
-  );
+  const args = [
+    "--headless=new",
+    "--disable-gpu",
+    "--window-size=1280,820",
+    "--no-first-run",
+    "--no-default-browser-check",
+    "--disable-background-networking",
+    `--remote-debugging-port=${safePort}`,
+    `--user-data-dir=${profileDir}`,
+    ...(hasExistingProfile ? [] : [DEFAULT_VIRTUAL_BROWSER_HOME_URL]),
+  ];
+
+  const child = spawn(exePath, args, { stdio: "ignore", windowsHide: true });
 
   invalidateCdpTabsCache(safePort);
   for (let i = 0; i < 24; i++) {
     if (child.exitCode !== null) break;
     await sleep(250);
     const st = await getCdpStatus(safePort, true);
-    if (st.connected) return { ok: true, child, port: safePort, exePath, profileDir, engineBrowserId };
+    if (st.connected) {
+      // Prune redundant duplicate about:blank tabs if real tabs already restored
+      const nonBlank = st.tabs.filter((t) => t.url && t.url !== "about:blank" && t.url !== "chrome://newtab/");
+      const blanks = st.tabs.filter((t) => !t.url || t.url === "about:blank" || t.url === "chrome://newtab/");
+      const extraBlanks = nonBlank.length > 0 ? blanks : blanks.slice(1);
+      for (const extra of extraBlanks) {
+        await fetchCdpHttp(safePort, `/json/close/${encodeURIComponent(extra.id)}`, {
+          timeoutMs: 1_200,
+        }).catch(() => {});
+      }
+      if (extraBlanks.length > 0) invalidateCdpTabsCache(safePort);
+      return { ok: true, child, port: safePort, exePath, profileDir, engineBrowserId };
+    }
   }
 
   try {

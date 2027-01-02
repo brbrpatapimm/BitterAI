@@ -107,11 +107,19 @@ export function ResearchSourcesCard({
   const handlePrintPdf = () => {
     const win = window.open("", "_blank", "width=920,height=720");
     if (!win) return;
+    try {
+      win.opener = null;
+    } catch {
+      // ignore read-only opener in strict browsers
+    }
     const refsHtml = item.sources
-      .map(
-        (s) =>
-          `<li><strong>[${s.index}]</strong> <a href="${escapeHtml(s.url)}">${escapeHtml(s.title)}</a> <span style="color:#666">(${escapeHtml(s.domain)})</span></li>`
-      )
+      .map((s) => {
+        const isSafeHttp = /^https?:\/\//i.test(s.url);
+        const linkHtml = isSafeHttp
+          ? `<a href="${escapeHtml(s.url)}" rel="noopener noreferrer" target="_blank">${escapeHtml(s.title)}</a>`
+          : `<span>${escapeHtml(s.title)}</span>`;
+        return `<li><strong>[${s.index}]</strong> ${linkHtml} <span style="color:#666">(${escapeHtml(s.domain)})</span></li>`;
+      })
       .join("");
     const bodyHtml = escapeHtml(reportMarkdown?.trim() || "(Report still streaming)").replace(
       /\n/g,
@@ -159,6 +167,13 @@ export function ResearchSourcesCard({
           {typeof item.localDocsCount === "number" && item.localDocsCount > 0 && (
             <span className="font-mono text-[10.5px] text-muted-foreground">
               +{item.localDocsCount} local
+            </span>
+          )}
+          {item.coverage && (
+            <span className="hidden font-mono text-[10.5px] text-muted-foreground/85 sm:inline">
+              · {item.coverage.fullRead} full read
+              {item.coverage.snippetOnly > 0 ? ` · ${item.coverage.snippetOnly} snippets` : ""}
+              {item.coverage.restricted > 0 ? ` · ${item.coverage.restricted} restricted` : ""}
             </span>
           )}
         </div>
@@ -232,7 +247,7 @@ export function ResearchSourcesCard({
                 href={src.url}
                 target={isLocal ? undefined : "_blank"}
                 rel={isLocal ? undefined : "noreferrer"}
-                title={`${src.title} — ${src.url}`}
+                title={`${src.title}${src.readDepth === "full_read" ? " [Full page read]" : src.readDepth === "snippet_only" ? " [Snippet only]" : ""}${src.isPrimarySource ? " · Primary source" : ""} — ${src.url}`}
                 className="inline-flex max-w-[235px] items-center gap-1.5 rounded-lg border border-border bg-background px-2.5 py-1 text-[11.5px] text-foreground transition-colors hover:border-control-border-hover hover:bg-secondary/60"
               >
                 {isLocal ? (
@@ -243,10 +258,42 @@ export function ResearchSourcesCard({
                   </span>
                 )}
                 <span className="truncate">{src.domain}</span>
+                {src.readDepth === "full_read" && !isLocal && (
+                  <span
+                    aria-hidden="true"
+                    className="size-1.5 shrink-0 rounded-full bg-foreground/45"
+                  />
+                )}
               </a>
             );
           })}
         </div>
+
+        {onSelectFollowUp &&
+          item.coverage &&
+          (item.coverage.restricted > 0 ||
+            item.coverage.failed > 0 ||
+            item.coverage.discovered > item.sources.length ||
+            item.coverage.stopReason !== "completed") && (
+            <div className="flex items-center justify-between gap-2 border-t border-foreground/[0.06] pt-2 dark:border-white/[0.055]">
+              <span className="font-mono text-[10.5px] text-muted-foreground">
+                {item.coverage.discovered} discovered · {item.coverage.fullRead} full read
+                {item.coverage.stopReason !== "completed" ? ` · stopped: ${item.coverage.stopReason}` : ""}
+              </span>
+              <button
+                type="button"
+                onClick={() =>
+                  onSelectFollowUp(
+                    `Continue deeper research on "${item.topic}" — chase remaining primary sources, verify unresolved sub-questions, and check counter-evidence.`
+                  )
+                }
+                className="inline-flex items-center gap-1 rounded-md border border-border bg-background px-2 py-0.5 text-[11px] font-medium text-foreground/85 transition-colors hover:border-control-border-hover hover:bg-secondary/60 hover:text-foreground"
+              >
+                <span>Continue research</span>
+                <ArrowUpRight className="size-3 opacity-70" />
+              </button>
+            </div>
+          )}
 
         {onSelectFollowUp &&
           item.followUpQuestions &&

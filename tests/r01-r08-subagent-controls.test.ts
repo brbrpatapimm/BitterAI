@@ -239,8 +239,10 @@ describe("R01-R08 sub-agent routing, locking, fallback, concurrency, and telemet
     expect(mapUiRoleToPreset("verifier")).toBe("verifier");
   });
 
-  test("R07: CLI provider concurrency cap is 1 and API cap is 2; Stop prevents queued dispatch", async () => {
-    expect(getProviderConcurrencyLimit("antigravity::gemini-helium-high")).toBe(1);
+  test("R07: single-session CLI concurrency cap is 1, multi-thread CLI is 2/3, and API cap is 2; Stop prevents queued dispatch", async () => {
+    expect(getProviderConcurrencyLimit("claude-cli::sonnet")).toBe(1);
+    expect(getProviderConcurrencyLimit("antigravity::gemini-helium-high")).toBe(2);
+    expect(getProviderConcurrencyLimit("antigravity::gemini-helium-high", { readOnly: true })).toBe(3);
     expect(getProviderConcurrencyLimit("openrouter::fast-mini")).toBe(2);
 
     let active = 0;
@@ -261,7 +263,7 @@ describe("R01-R08 sub-agent routing, locking, fallback, concurrency, and telemet
         { role: "Reviewer 2", preset: "reviewer", prompt: "p2", allowWrite: false },
         { role: "Reviewer 3", preset: "reviewer", prompt: "p3", allowWrite: false },
       ],
-      modelChain: ["antigravity::gemini-helium-high"],
+      modelChain: ["claude-cli::sonnet"],
       canUseLocalFs: false,
       localCwd: process.cwd(),
       allowMutations: false,
@@ -272,7 +274,7 @@ describe("R01-R08 sub-agent routing, locking, fallback, concurrency, and telemet
     expect(peak).toBe(1);
     expect(cliResults.every((r) => r.status === "done")).toBe(true);
 
-    // API cap = 2 across 3 tasks
+    // API writer cap = 2 across 3 tasks (read-only scouts allow up to 4)
     active = 0;
     peak = 0;
     const ledger = createTeamBudgetLedger({
@@ -284,14 +286,14 @@ describe("R01-R08 sub-agent routing, locking, fallback, concurrency, and telemet
     });
     const apiResults = await runParallelSubagents({
       tasks: [
-        { role: "Scout 1", preset: "researcher", prompt: "p1", allowWrite: false },
-        { role: "Scout 2", preset: "researcher", prompt: "p2", allowWrite: false },
-        { role: "Scout 3", preset: "researcher", prompt: "p3", allowWrite: false },
+        { role: "Coder 1", preset: "coder", prompt: "p1", allowWrite: true },
+        { role: "Coder 2", preset: "coder", prompt: "p2", allowWrite: true },
+        { role: "Coder 3", preset: "coder", prompt: "p3", allowWrite: true },
       ],
       modelChain: ["openrouter::fast-mini"],
       canUseLocalFs: false,
       localCwd: process.cwd(),
-      allowMutations: false,
+      allowMutations: true,
       teamBudget: ledger,
       fileMap: new Map(),
       maxConcurrency: 4,

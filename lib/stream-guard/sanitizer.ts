@@ -4,6 +4,7 @@ import {
   HIDDEN_BLOCK_PAIRS,
   PARTIAL_OPEN_PREFIXES,
   STRAY_CONTROL_TAG_RE,
+  TRAILING_TRUNCATED_GOAL_SENTINEL_RE,
 } from "./types";
 
 /**
@@ -140,7 +141,9 @@ export class StreamSanitizer {
       if (isFinal) {
         const finalPiece = this.inCodeFence
           ? this.pending
-          : this.pending.replace(STRAY_CONTROL_TAG_RE, "");
+          : this.pending
+              .replace(STRAY_CONTROL_TAG_RE, "")
+              .replace(TRAILING_TRUNCATED_GOAL_SENTINEL_RE, "");
         out += finalPiece;
         this.updateFenceState(finalPiece);
         this.pending = "";
@@ -226,7 +229,9 @@ export function extractCleanLiveUpdateText(raw: string): string | null {
     .trim();
   if (cleaned.length < 12) return null;
   if (/^\s*Safety:\s*(?:Safe|Unsafe)\b/i.test(cleaned)) return null;
+  if (/^\s*\[(?:Tool Result|Tool Call|System|Internal)\b/i.test(cleaned)) return null;
   if (/^\s*[{[]\s*"/.test(cleaned)) return null;
+  if (/"(?:ok|action|indexedElements|elementsSummary|tool_call_id)"\s*:/.test(cleaned)) return null;
   if (cleaned.includes("```")) return null;
   if (cleaned.length <= 650) return cleaned;
   const sliced = cleaned.slice(0, 650);

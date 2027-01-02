@@ -40,8 +40,15 @@ export function validateFullFileRewriteGuard(options: {
   proposedContent: string;
   priorWritesToPath?: number;
   wasReadInTurn?: boolean;
+  allowExplicitRewrite?: boolean;
 }): { allowed: boolean; reason?: string } {
-  const { targetPath, existingContent, priorWritesToPath = 0, wasReadInTurn } = options;
+  const {
+    targetPath,
+    existingContent,
+    priorWritesToPath = 0,
+    wasReadInTurn,
+    allowExplicitRewrite = false,
+  } = options;
   if (!existingContent) return { allowed: true };
   const existingLines = existingContent.split(/\r?\n/).length;
   const existingChars = existingContent.length;
@@ -50,6 +57,9 @@ export function validateFullFileRewriteGuard(options: {
       allowed: false,
       reason: `READ BEFORE OVERWRITE: "${targetPath}" already exists (${existingLines} lines) and was not read in this turn. Call read_file("${targetPath}") first, then use edit_file for targeted updates instead of rewriting from memory.`,
     };
+  }
+  if (allowExplicitRewrite && wasReadInTurn === true && priorWritesToPath === 0) {
+    return { allowed: true };
   }
   if (existingLines < 80 && existingChars < 3_500) {
     return { allowed: true };

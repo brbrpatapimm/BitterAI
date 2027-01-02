@@ -1,5 +1,5 @@
 import { isOneOf, readOptionalNumber } from "@/lib/chat/tools/arguments";
-import { reverseImageSearch, runWebSearch, scrapeWebUrl, type VaneSearchSource } from "@/lib/web-tools";
+import { crawlSite, reverseImageSearch, runWebSearch, scrapeWebUrl, type VaneSearchSource } from "@/lib/web-tools";
 import { runDeepResearch } from "@/lib/deep-research";
 import { type VaneFocusSource, type VaneOptimizationMode } from "@/lib/vane-search";
 import { resolveLocalPath } from "@/lib/local-fs";
@@ -80,6 +80,7 @@ export async function handleDeepResearch(context: ToolExecutionContext): Promise
       mode: dr.mode,
       focusSources: dr.focusSources,
       followUpQuestions: dr.followUpQuestions,
+      ...(dr.coverage ? { coverage: dr.coverage } : {}),
     };
     collectedToolItems.push(researchItem);
     send("research_sources", researchItem);
@@ -95,8 +96,9 @@ export async function handleDeepResearch(context: ToolExecutionContext): Promise
             focusSources: dr.focusSources,
             sourceCount: dr.sources.length,
             queriesRun: dr.queriesRun,
+            ...(dr.coverage ? { coverage: dr.coverage } : {}),
             instruction:
-              "Synthesize a thorough Bitter Vane Deep Research report citing these sources inline with clickable single-bracket markdown links like `[domain](url)` (never `[[1]](url)` and never bare unopened domain lists).",
+              "Synthesize a thorough Bitter Vane Deep Research report citing these sources inline with clickable single-bracket markdown links like `[domain](url)` (never `[[1]](url)` and never bare unopened domain lists). Ground key claims in [FULL PAGE READ] / [PRIMARY SOURCE] evidence and note any remaining coverage gaps.",
             evidence: dr.evidenceBlock,
           }
         : { ok: false, error: dr.error || "Deep research returned no sources." }
@@ -148,6 +150,44 @@ export async function handleScrapeUrl(context: ToolExecutionContext): Promise<To
     role: "tool",
     tool_call_id: call.id,
     content: JSON.stringify(scrapeRes),
+  });
+}
+
+export async function handleCrawlSite(context: ToolExecutionContext): Promise<ToolExecutionResult> {
+  const { args, call, send, chatMessages, toolsUsed } = context;
+  const seedUrl = typeof args.url === "string" ? args.url.trim() : undefined;
+  const resumeJobId = typeof args.resume_job_id === "string" ? args.resume_job_id.trim() : undefined;
+  const pathPrefix = typeof args.path_prefix === "string" ? args.path_prefix.trim() : undefined;
+  const query = typeof args.query === "string" ? args.query.trim() : undefined;
+  const maxDepth = readOptionalNumber(args.max_depth);
+  const maxPages = readOptionalNumber(args.max_pages);
+  const deltaOnly = args.delta_only === true;
+
+  send("tool_call", {
+    name: "crawl_site",
+    path: seedUrl || resumeJobId || "site crawl",
+  });
+  send("status", { status: "Crawling documentation & pages..." });
+
+  const crawlRes = await crawlSite({
+    seedUrl,
+    resumeJobId,
+    pathPrefix,
+    query,
+    maxDepth,
+    maxPages,
+    ...(deltaOnly ? { deltaOnly: true } : {}),
+  });
+  toolsUsed.push("crawl_site");
+  send("tool_call", {
+    name: "crawl_site",
+    path: crawlRes.host ? `${crawlRes.host}${crawlRes.pathPrefix || ""}` : seedUrl || "crawl",
+    count: crawlRes.stats.read,
+  });
+  chatMessages.push({
+    role: "tool",
+    tool_call_id: call.id,
+    content: JSON.stringify(crawlRes),
   });
 }
 

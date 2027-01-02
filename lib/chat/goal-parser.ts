@@ -206,10 +206,12 @@ export function buildGoalExecutionContract(
   ].join("\n");
 }
 
-const GOAL_COMPLETE_SENTINEL_TEST_RE = /<!--\s*GOAL_COMPLETE\s*(?:-->|→)/;
-const GOAL_CANCELLED_SENTINEL_TEST_RE = /<!--\s*GOAL_CANCELLED\s*(?:-->|→)/;
-const GOAL_COMPLETE_SENTINEL_REPLACE_RE = /<!--\s*GOAL_COMPLETE\s*(?:-->|→)/g;
-const GOAL_CANCELLED_SENTINEL_REPLACE_RE = /<!--\s*GOAL_CANCELLED\s*(?:-->|→)/g;
+const GOAL_COMPLETE_SENTINEL_TEST_RE =
+  /<!?--\s*GOAL_COMPLETE(?:\s*[:\-][^\r\n<>`]{0,120})?\s*(?:-->|→|$)/i;
+const GOAL_CANCELLED_SENTINEL_TEST_RE =
+  /<!?--\s*GOAL_CANCELLED(?:\s*[:\-][^\r\n<>`]{0,120})?\s*(?:-->|→|$)/i;
+const ANY_GOAL_SENTINEL_REPLACE_RE =
+  /`?<!?--\s*GOAL(?:_[A-Z0-9_]+)?(?:\s*:(?:[^\r\n<>`-]|-(?!-?>)){0,160})?\s*(?:-->|→)?`?/gi;
 
 export function hasGoalCompletionSentinel(text: string): boolean {
   const input = text ?? "";
@@ -223,10 +225,10 @@ export function hasGoalCancellationSentinel(text: string): boolean {
 
 export function stripGoalSentinels(text: string): string {
   return (text ?? "")
-    .replace(GOAL_COMPLETE_SENTINEL_REPLACE_RE, "")
-    .replace(GOAL_CANCELLED_SENTINEL_REPLACE_RE, "")
+    .replace(ANY_GOAL_SENTINEL_REPLACE_RE, "")
     .replaceAll(GOAL_COMPLETE_SENTINEL, "")
     .replaceAll(GOAL_CANCELLED_SENTINEL, "")
+    .replace(/[ \t]+\n/g, "\n")
     .replace(/\n{3,}/g, "\n\n")
     .trim();
 }

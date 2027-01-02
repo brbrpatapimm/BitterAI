@@ -222,23 +222,26 @@ export function resolveInstantSameFamilyVariant(
 }
 
 const BITTER_SELF_HELP_RE =
-  /(?:(?:cara|gimana|bagaimana|how\s+to|where\s+to|dimana)\s+(?:pasang|install|instal|setup|atur|tambah(?:kan)?|aktifkan|enable|add|configure|pakai|connect|hubungkan)\b[\s\S]{0,60}\b(?:mcp|skill|provider|gateway|ollama|lm\s*studio|local\s+llm|privacy\s+mode|bitter)\b|\b(?:pasang\s+mcp|tambah\s+mcp|install\s+mcp|add\s+mcp|mcp-servers\.json|setting(?:s)?\s+bitter|konfigurasi\s+mcp)\b)/i;
+  /(?:(?:cara|gimana|bagaimana|how\s+to|where\s+to|dimana)\s+(?:pasang|install|instal|setup|atur|tambah(?:kan)?|aktifkan|enable|add|configure|pakai|connect|hubungkan)\b[\s\S]{0,60}\b(?:mcp|skill|provider|gateway|ollama|lm\s*studio|local\s+llm|privacy\s+mode|bitter|virtual\s+browser|blood)\b|\b(?:pasang\s+mcp|tambah\s+mcp|install\s+mcp|add\s+mcp|mcp-servers\.json|setting(?:s)?\s+bitter|konfigurasi\s+mcp|virtual\s+browser|built-in\s+browser|blood\s+browser|pakai\s+blood|blood\s+untuk\s+scrap(?:e|ing|er)?)\b)/i;
 
 /**
  * Returns a concise self-knowledge guide ONLY when the user asks how to configure/use
- * Bitter AI itself (MCP servers, Skills, Gateways, Local LLMs, /compact), preventing
- * the agent from wasting 1-2 minutes digging through `AppData\Local\Bitter AI\resources`.
+ * Bitter AI itself (MCP servers, Skills, Gateways, Local LLMs, /compact, Virtual Browser, Blood),
+ * preventing the agent from wasting 1-2 minutes digging through `AppData\Local\Bitter AI\resources`
+ * or getting hijacked by unrelated background browser tabs.
  */
 export function buildBitterSelfHelpBlock(message: string): string {
   if (!BITTER_SELF_HELP_RE.test(message || "")) return "";
   return [
     "",
     "<bitter_app_guide>",
-    "How to configure Bitter AI (answer directly from this guide — NEVER inspect `AppData\\Local\\Bitter AI\\resources` with run_command):",
+    "How Bitter AI works & is configured (answer directly from this guide — NEVER inspect `AppData\\Local\\Bitter AI\\resources` with run_command, and NEVER assume an unrelated open browser tab is what the user asked about):",
     "1. MCP Servers: Open Settings -> Customizations -> MCP Servers -> Add Server (supports stdio command+args or HTTP URL; toggle ON). Stored in `~/.bitter-ai/mcp-servers.json`.",
     "2. Local CLIs don't require MCP: Before advising MCP setup for a tool (e.g. `rea`, `gh`, `git`, `python`, `ffmpeg`), check if the CLI is already installed locally via `Get-Command <tool>` — Bitter AI can run local CLIs directly with `run_command`.",
     "3. Skills: Settings -> Customizations -> Skills, or place `SKILL.md` in `~/.bitter-ai/skills/<slug>/`, `<workspace>/.agents/skills/`, or `~/.gemini/config/skills/`.",
     "4. Models & Local Offline LLMs: Settings -> Gateways (Antigravity, OpenRouter, custom OpenAI/Anthropic) and Overview -> Intelligence (auto-discovers Ollama :11434, LM Studio :1234, llama.cpp :8080, Atomic :1337, Local-Only Privacy Mode, RAM Trim, Context Meter & `/compact`).",
+    "5. Built-in Virtual Browser: Bitter AI includes its own native embedded Chromium (WebView2 on CDP port 9229) in the right pane with 1-click Sync Cookies from Brave/Chrome/Edge. Operate it directly with `virtual_browser` — NEVER search disk for an `.exe` or use `preview_web` instead.",
+    "6. Blood Fast-Lane Scraping: Bitter AI integrates `blood-scraper` (`lib/web/blood-scraper.ts`) inside `scrape_url` as a fast-lane backend whenever a `blood-browser` binary is installed (`~/.bitter-ai/bin/blood-browser.exe`, `BITTER_BLOOD_BROWSER_PATH`, or `PATH`), falling back cleanly to direct HTTP/HTML extraction when not installed; interactive browsing uses the native Chromium Built-in Browser (`virtual_browser`).",
     "</bitter_app_guide>",
   ].join("\n");
 }

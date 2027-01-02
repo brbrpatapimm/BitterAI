@@ -34,6 +34,7 @@ import { ShellDialogs } from "@/components/app/shell/shell-dialogs";
 import { CommandPaletteModal } from "@/components/app/shell/command-palette-modal";
 import { WorkspacePanels } from "@/components/app/shell/workspace-panels";
 import { ShellTitlebar } from "@/components/app/shell/shell-titlebar";
+import { invokeTauri, isTauriDesktop } from "@/lib/tauri";
 
 interface WorkspaceShellProps {
   initialProfile: ProfileData;
@@ -151,6 +152,21 @@ export function WorkspaceShell({
     prevLocalCwdRef.current = next;
   }, [desktop.isDesktop, desktop.localCwd, hasRunningAgents]);
 
+  // Global airspace guard: hide the native child WebView2 HWND whenever Settings,
+  // Command Palette, or a non-browser right panel tab is shown (WorkspacePanels hides via CSS).
+  const nativeBrowserObstructed =
+    boot.bootVisible ||
+    presentation.settingsOpen ||
+    presentation.cmdOpen ||
+    !presentation.showEditor ||
+    presentation.rightTab !== "browser";
+  React.useEffect(() => {
+    if (!desktop.isDesktop || !isTauriDesktop()) return;
+    if (nativeBrowserObstructed) {
+      void invokeTauri("vb_set_visible", { visible: false }).catch(() => {});
+    }
+  }, [desktop.isDesktop, nativeBrowserObstructed]);
+
   useShellKeybinds({
     setCmdOpen: presentation.setCmdOpen,
     setSettingsOpen: presentation.setSettingsOpen,
@@ -247,6 +263,7 @@ export function WorkspaceShell({
             setViewMode={setViewMode}
             handleSendMessage={handleSendMessage}
             handleAskAiSelection={handleAskAiSelection}
+            browserObstructed={nativeBrowserObstructed}
           />
         }
       />

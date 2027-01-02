@@ -1,7 +1,9 @@
 import "server-only";
 
+import { pushCdpAiCursor } from "./ai-cursor-cdp";
 import {
   getActiveBrowserCdpPort,
+  getLiveMirrorInternalState,
   isManualControlPaused,
   reportAiBrowserActivity,
 } from "./live-mirror-state";
@@ -64,60 +66,125 @@ export async function findAndScrollTargetInSession(
       return false;
     };
 
+    const getButtonValue = (el) => {
+      const tag = (el.tagName || '').toLowerCase();
+      if (tag === 'input' && ['button', 'submit', 'reset'].includes((el.type || '').toLowerCase())) {
+        return (el.value || '').trim();
+      }
+      return '';
+    };
+
     const getLabel = (el) => {
       const aria = (el.getAttribute('aria-label') || '').trim();
       const tip = (el.getAttribute('data-tooltip') || '').trim();
       const ph = (el.getAttribute('placeholder') || '').trim();
       const ttl = (el.getAttribute('title') || '').trim();
+      const btnVal = getButtonValue(el);
       const txt = (el.innerText || el.textContent || '').replace(/\\s+/g, ' ').trim();
-      return [aria, tip, ph, ttl, txt].filter(Boolean).join(' | ');
+      return [aria, tip, ph, ttl, btnVal, txt].filter(Boolean).join(' | ');
     };
 
+    const collectRoots = (rootNode, offsetX, offsetY, depth) => {
+      const out = [];
+      if (!rootNode || depth > 4) return out;
+      let win = window;
+      try {
+        if (rootNode.ownerDocument?.defaultView) win = rootNode.ownerDocument.defaultView;
+        else if (rootNode.defaultView) win = rootNode.defaultView;
+      } catch {}
+      out.push({ rootNode, offsetX, offsetY, win });
+      try {
+        const frames = rootNode.querySelectorAll('iframe');
+        for (const frame of frames) {
+          try {
+            const idoc = frame.contentDocument;
+            if (idoc) {
+              const ir = frame.getBoundingClientRect();
+              if (ir.width > 10 && ir.height > 10) {
+                out.push(...collectRoots(idoc, offsetX + ir.left, offsetY + ir.top, depth + 1));
+              }
+            }
+          } catch {}
+        }
+      } catch {}
+      try {
+        const docForWalker = rootNode.nodeType === 9 ? rootNode : (rootNode.ownerDocument || document);
+        const walker = docForWalker.createTreeWalker(rootNode, 1);
+        let scanned = 0;
+        let cur = walker.nextNode();
+        while (cur && scanned < 350) {
+          scanned++;
+          if (cur.shadowRoot) {
+            out.push(...collectRoots(cur.shadowRoot, offsetX, offsetY, depth + 1));
+          }
+          cur = walker.nextNode();
+        }
+      } catch {}
+      return out;
+    };
+
+    const roots = collectRoots(document, 0, 0, 0);
     let target = null;
+    let targetOffsetX = 0;
+    let targetOffsetY = 0;
     let targetLabel = '';
 
     if (sel) {
-      try {
-        const list = Array.from(document.querySelectorAll(sel));
-        for (const el of list) {
-          const r = el.getBoundingClientRect();
-          if (r.width > 1 && r.height > 1) {
-            target = el;
-            targetLabel = getLabel(el) || sel;
-            break;
+      for (const rt of roots) {
+        try {
+          const list = Array.from(rt.rootNode.querySelectorAll(sel));
+          for (const el of list) {
+            const r = el.getBoundingClientRect();
+            if (r.width > 1 && r.height > 1) {
+              target = el;
+              targetOffsetX = rt.offsetX;
+              targetOffsetY = rt.offsetY;
+              targetLabel = getLabel(el) || sel;
+              break;
+            }
           }
-        }
-      } catch {}
+        } catch {}
+        if (target) break;
+      }
     }
 
     if (!target && q) {
-      const nodes = Array.from(document.querySelectorAll(${JSON.stringify(CDP_INTERACTIVE_SELECTOR)}));
       let bestScore = -1;
-      for (const el of nodes) {
-        const style = window.getComputedStyle(el);
-        if (style.display === 'none' || style.visibility === 'hidden' || Number(style.opacity) === 0) continue;
-        const r = el.getBoundingClientRect();
-        if (r.width <= 1 || r.height <= 1) continue;
-        const aria = (el.getAttribute('aria-label') || '').trim().toLowerCase();
-        const tip = (el.getAttribute('data-tooltip') || '').trim().toLowerCase();
-        const ph = (el.getAttribute('placeholder') || '').trim().toLowerCase();
-        const ttl = (el.getAttribute('title') || '').trim().toLowerCase();
-        const txt = (el.innerText || el.textContent || '').replace(/\\s+/g, ' ').trim().toLowerCase();
-        const fields = [aria, tip, ph, ttl, txt].filter(Boolean);
-        if (fields.length === 0) continue;
+      for (const rt of roots) {
+        let nodes = [];
+        try { nodes = Array.from(rt.rootNode.querySelectorAll(${JSON.stringify(CDP_INTERACTIVE_SELECTOR)})); } catch {}
+        for (const el of nodes) {
+          // Pure-JS text match FIRST to avoid forced style/layout recalculation on non-matching nodes
+          const aria = (el.getAttribute('aria-label') || '').trim().toLowerCase();
+          const tip = (el.getAttribute('data-tooltip') || '').trim().toLowerCase();
+          const ph = (el.getAttribute('placeholder') || '').trim().toLowerCase();
+          const ttl = (el.getAttribute('title') || '').trim().toLowerCase();
+          const btnVal = getButtonValue(el).toLowerCase();
+          const txt = (el.textContent || '').replace(/\\s+/g, ' ').trim().toLowerCase();
+          const fields = [aria, tip, ph, ttl, btnVal, txt].filter(Boolean);
+          if (fields.length === 0) continue;
 
-        let score = -1;
-        for (const f of fields) {
-          if (f === q) score = Math.max(score, 100);
-          else if (f.startsWith(q)) score = Math.max(score, 75);
-          else if (f.includes(q)) score = Math.max(score, 50);
-        }
-        if (score < 0) continue;
-        if (preferEditable && isEditableEl(el)) score += 30;
-        if (score > bestScore) {
+          let score = -1;
+          for (const f of fields) {
+            if (f === q) score = Math.max(score, 100);
+            else if (f.startsWith(q)) score = Math.max(score, 75);
+            else if (f.includes(q)) score = Math.max(score, 50);
+          }
+          if (score < 0) continue;
+          if (preferEditable && isEditableEl(el)) score += 30;
+          if (score <= bestScore) continue;
+
+          const r = el.getBoundingClientRect();
+          if (r.width <= 1 || r.height <= 1) continue;
+          let style;
+          try { style = rt.win.getComputedStyle(el); } catch { style = window.getComputedStyle(el); }
+          if (style.display === 'none' || style.visibility === 'hidden' || Number(style.opacity) === 0) continue;
+
           bestScore = score;
           target = el;
-          targetLabel = (el.getAttribute('aria-label') || el.getAttribute('data-tooltip') || el.getAttribute('placeholder') || el.getAttribute('title') || (el.innerText || el.textContent || '').replace(/\\s+/g, ' ').trim()).slice(0, 90);
+          targetOffsetX = rt.offsetX;
+          targetOffsetY = rt.offsetY;
+          targetLabel = (el.getAttribute('aria-label') || el.getAttribute('data-tooltip') || el.getAttribute('placeholder') || el.getAttribute('title') || getButtonValue(el) || (el.innerText || el.textContent || '').replace(/\\s+/g, ' ').trim()).slice(0, 90);
         }
       }
     }
@@ -131,8 +198,8 @@ export async function findAndScrollTargetInSession(
     try { target.focus(); } catch {}
     return {
       found: true,
-      x: Math.round(rect.left + rect.width / 2),
-      y: Math.round(rect.top + rect.height / 2),
+      x: Math.round(targetOffsetX + rect.left + rect.width / 2),
+      y: Math.round(targetOffsetY + rect.top + rect.height / 2),
       matchedText: targetLabel || target.tagName.toLowerCase(),
       tag: target.tagName.toLowerCase(),
       isEditable: isEditableEl(target),
@@ -156,8 +223,9 @@ export async function cdpClickText(
       error: "Virtual Browser is under manual user control. Click Resume AI before continuing browser automation.",
     };
   }
-  const tabs = await listCdpPageTabs(port);
-  const tab = pickBestTab(tabs, tabMatch);
+  let tabs = await listCdpPageTabs(port, false);
+  if (tabs.length === 0) tabs = await listCdpPageTabs(port, true);
+  const tab = pickBestTab(tabs, tabMatch, getLiveMirrorInternalState().activeTabId);
   if (!tab?.webSocketDebuggerUrl) {
     return { ok: false, method: "cdp_click_text", error: `No active browser tab found on CDP port ${port}.` };
   }
@@ -182,9 +250,17 @@ export async function cdpClickText(
       y: found.y,
       targetLabel: found.matchedText,
     });
-    await sleep(40);
+    await session.send("Page.bringToFront", {}, 1_200).catch(() => {});
+    await pushCdpAiCursor(session, {
+      status: "Clicking",
+      x: found.x,
+      y: found.y,
+      targetLabel: found.matchedText,
+      ripple: true,
+    });
+    await sleep(95);
     await session.dispatchMouseClick(found.x, found.y, button);
-    await sleep(220);
+    await sleep(130);
 
     const after = await session.evalJson<{ href: string; title: string }>(
       `({ href: location.href, title: document.title })`
@@ -205,8 +281,6 @@ export async function cdpClickText(
       method: "cdp_background_click",
       error: err instanceof Error ? err.message : "CDP DOM click failed",
     };
-  } finally {
-    session.close();
   }
 }
 
@@ -236,8 +310,9 @@ export async function cdpEvalJs(
   if (!trimmed) {
     return { ok: false, method: "cdp_eval_js", error: "script is required for eval_js." };
   }
-  const tabs = await listCdpPageTabs(port);
-  const tab = pickBestTab(tabs, tabMatch);
+  let tabs = await listCdpPageTabs(port, false);
+  if (tabs.length === 0) tabs = await listCdpPageTabs(port, true);
+  const tab = pickBestTab(tabs, tabMatch, getLiveMirrorInternalState().activeTabId);
   if (!tab?.webSocketDebuggerUrl) {
     return { ok: false, method: "cdp_eval_js", error: `No active browser tab found on CDP port ${port}.` };
   }
@@ -245,7 +320,15 @@ export async function cdpEvalJs(
 
   const session = await CdpSession.acquire(tab.webSocketDebuggerUrl);
   try {
-    const evalRes = await session.evalDetailed(`(async () => { ${trimmed} })()`, 12_000);
+    // Support both bare expressions (including IIFEs / arrows with inner returns) and leading statement blocks
+    const looksLikeStatements =
+      /^(?:const|let|var|for|while|if|switch|try|throw|return|do)\b/.test(trimmed);
+    let evalRes = looksLikeStatements
+      ? await session.evalDetailed(`(async () => {\n${trimmed}\n})()`, 12_000)
+      : await session.evalDetailed(`(async () => (\n${trimmed}\n))()`, 12_000);
+    if (!evalRes.ok && !looksLikeStatements && /SyntaxError/i.test(evalRes.error || "")) {
+      evalRes = await session.evalDetailed(`(async () => {\n${trimmed}\n})()`, 12_000);
+    }
     const meta = await session.evalJson<{ href: string; title: string }>(
       `({ href: location.href, title: document.title })`
     );
@@ -276,7 +359,5 @@ export async function cdpEvalJs(
       method: "cdp_eval_js",
       error: err instanceof Error ? err.message : "CDP eval_js failed",
     };
-  } finally {
-    session.close();
   }
 }

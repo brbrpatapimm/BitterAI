@@ -59,7 +59,7 @@ export function formatDeltaMessagesForReuse(
 } {
   const MAX_DELTA_TOOL_CHARS = 12_000;
   const parts: string[] = [];
-  const images = collectRecentImageBlocks(deltaMessages, 2);
+  const images = collectRecentImageBlocks(deltaMessages, 6);
   for (const msg of deltaMessages) {
     if (!msg || typeof msg !== "object") continue;
     const rec = msg as {
@@ -77,9 +77,12 @@ export function formatDeltaMessagesForReuse(
         (rec.tool_call_id ? toolCallNameById?.get(rec.tool_call_id) : undefined) ||
         rec.tool_call_id ||
         "tool";
+      const maxCharsForTool = label === "read_file" ? 24_000 : MAX_DELTA_TOOL_CHARS;
+      const headSlice = label === "read_file" ? 19_200 : 9_200;
+      const tailSlice = label === "read_file" ? 4_000 : 2_400;
       const clipped =
-        text.length > MAX_DELTA_TOOL_CHARS
-          ? `${text.slice(0, 9_200)}\n... [omitted ${text.length - 11_600} chars to save tokens — pass start_line/end_line or narrower grep if needed] ...\n${text.slice(text.length - 2_400)}`
+        text.length > maxCharsForTool
+          ? `${text.slice(0, headSlice)}\n... [omitted ${text.length - (headSlice + tailSlice)} chars to save tokens — pass start_line/end_line or narrower grep if needed] ...\n${text.slice(text.length - tailSlice)}`
           : text;
       parts.push(`[Tool Result: ${label}]\n${clipped}`);
     } else if (rec.role === "user") {

@@ -155,6 +155,7 @@ export interface TurnOutcomeDecisionInput {
   hasConflict?: boolean;
   conflictDetail?: string | null;
   blockedReason?: string | null;
+  unverifiedReason?: string | null;
   partial?: boolean;
   partialDetails?: TurnPartialDetails | null;
   verification?: VerificationEvidence | null;

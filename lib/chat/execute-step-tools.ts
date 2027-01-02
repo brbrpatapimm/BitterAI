@@ -2,6 +2,11 @@ import { resolveToolHandler } from "@/lib/chat/tools/registry";
 import { withToolRecovery } from "@/lib/harness-iq";
 import { budgetToolResultOutput } from "@/lib/efficiency/tool-result-budgeter";
 import { classifyToolRiskTier } from "@/lib/permissions/policy";
+import {
+  evaluateWebTaintGuard,
+  hasExplicitUserPushIntent,
+  isWebTaintSourceTool,
+} from "@/lib/security/web-taint-guard";
 import { resolveSkillToolAlias } from "@/lib/skills/runtime-bridge";
 import { isToolAllowedForTurn } from "./tool-access";
 import { resolveLocalPath } from "@/lib/local-fs";
@@ -94,14 +99,8 @@ interface ExecuteStepToolsInput {
   instructionState?: UnifiedInstructionState;
 }
 
-/**
- * Strips model-injected API namespace prefixes (e.g. Gemini's `default_api:edit_file`
- * or `functions.read_file`) when the unwrapped name matches an authorized tool.
- */
-export function normalizeModelToolName(
-  rawName: string,
-  allowedToolNames: ReadonlySet<string>
-): string {
+/** Strips model-injected API namespace prefixes (e.g. `default_api:edit_file`). */
+export function normalizeModelToolName(rawName: string, allowedToolNames: ReadonlySet<string>): string {
   const direct = resolveSkillToolAlias(rawName);
   if (allowedToolNames.has(direct)) return direct;
   const stripped = rawName.replace(/^(?:default_api|functions|tools)[:.]/i, "").trim();
@@ -335,6 +334,47 @@ export async function executeStepTools(context: ExecuteStepToolsInput) {
       });
       continue;
     }
+    // Pre-Execution Web Taint Policy Gate (shared with sub-agents)
+    const taintCheck = evaluateWebTaintGuard({
+      toolName: call.name,
+      args,
+      taintSources: toolTurn.taintSources,
+      actor: "parent",
+      explicitUserPushIntent: hasExplicitUserPushIntent(context.message),
+    });
+    if (taintCheck.blocked && taintCheck.reason) {
+      toolStep.blockedCallsInStep += 1;
+      traceRecorder.recordGuard(`taint_blocked:${call.name}`);
+      traceRecorder.recordTool({
+        name: call.name,
+        ok: false,
+        durationMs: Date.now() - toolStartedAt,
+        error: taintCheck.reason,
+        target: taintCheck.target,
+      });
+      send("tool_call", {
+        id: call.id,
+        name: call.name,
+        path: taintCheck.target || "blocked by web taint guard",
+        status: "blocked",
+        blocked: true,
+        policy: "web_taint_guard",
+        error: taintCheck.reason,
+      });
+      chatMessages.push({
+        role: "tool",
+        tool_call_id: call.id,
+        content: JSON.stringify({
+          ok: false,
+          blocked: true,
+          policy: "web_taint_guard",
+          taintSources: toolTurn.taintSources,
+          error: taintCheck.reason,
+        }),
+      });
+      continue;
+    }
+
     let capturedToolCallMeta: Record<string, unknown> | null = null;
     let emittedTerminalToolCall = false;
     const emitToolCallOnce = (payload: Record<string, unknown>) => {
@@ -443,6 +483,42 @@ export async function executeStepTools(context: ExecuteStepToolsInput) {
             const errorText = !toolOk
               ? String(parsedToolObj.error || (exitCode !== undefined ? `exitCode=${exitCode}` : "failed"))
               : undefined;
+            const resolvedRollbackPath =
+              canUseLocalFs && typeof args.path === "string" && args.path.trim()
+                ? resolveLocalPath(args.path, toolTurn.currentLocalCwd)
+                : typeof args.path === "string"
+                  ? args.path
+                  : undefined;
+            if (toolOk) {
+              loopBreaker.recordSuccessfulWebCall(call.name, resolvedRollbackPath);
+            } else if (!isBlocked) {
+              loopBreaker.rollbackFailedCall(
+                call.name,
+                call.arguments || "{}",
+                resolvedRollbackPath
+              );
+            }
+            if (
+              call.name === "web_search" ||
+              call.name === "scrape_url" ||
+              call.name === "crawl_site" ||
+              call.name === "deep_research" ||
+              call.name === "virtual_browser" ||
+              call.name === "open_virtual_browser" ||
+              call.name === "control_app" ||
+              call.name === "inspect_image"
+            ) {
+              toolTurn.nonEditToolsTotal = (toolTurn.nonEditToolsTotal ?? 0) + 1;
+              if (!toolOk) {
+                toolTurn.nonEditToolsFailed = (toolTurn.nonEditToolsFailed ?? 0) + 1;
+              }
+            }
+            if (
+              errorText &&
+              /kill-switch|manual_mouse_override/i.test(errorText)
+            ) {
+              toolTurn.hadDesktopKillSwitch = true;
+            }
             const policyEventId =
               typeof parsedToolObj.policyEventId === "string"
                 ? parsedToolObj.policyEventId
@@ -500,7 +576,7 @@ export async function executeStepTools(context: ExecuteStepToolsInput) {
       return { targetHint };
     };
     const { targetHint } = recordToolResult();
-    if (call.name === "scrape_url" || call.name === "web_search" || call.name === "deep_research") {
+    if (isWebTaintSourceTool(call.name, args)) {
       toolTurn.taintSources = toolTurn.taintSources ?? [];
       if (!toolTurn.taintSources.includes(call.name)) {
         toolTurn.taintSources.push(call.name);

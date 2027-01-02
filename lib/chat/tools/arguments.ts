@@ -32,5 +32,7 @@ export function sanitizeToolFilePath(raw: unknown): string {
   if (!str) return "";
   const match = LEAKED_TOOL_XML_TAG_RE.exec(str);
   const cut = match ? str.slice(0, match.index) : str;
-  return cut.replace(/^["'`]+|["'`]+$/g, "").trim();
+  const cleaned = cut.replace(/^["'`]+|["'`]+$/g, "").trim();
+  if (!cleaned || /[\r\n]/.test(cleaned) || cleaned.length > 260) return "";
+  return cleaned;
 }

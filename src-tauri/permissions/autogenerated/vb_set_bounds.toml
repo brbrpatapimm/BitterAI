@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-vb-set-bounds"
+description = "Enables the vb_set_bounds command without any pre-configured scope."
+commands.allow = ["vb_set_bounds"]
+
+[[permission]]
+identifier = "deny-vb-set-bounds"
+description = "Denies the vb_set_bounds command without any pre-configured scope."
+commands.deny = ["vb_set_bounds"]

@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-vb-navigate"
+description = "Enables the vb_navigate command without any pre-configured scope."
+commands.allow = ["vb_navigate"]
+
+[[permission]]
+identifier = "deny-vb-navigate"
+description = "Denies the vb_navigate command without any pre-configured scope."
+commands.deny = ["vb_navigate"]

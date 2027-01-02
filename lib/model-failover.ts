@@ -429,6 +429,18 @@ export function compactToolItemsForDb<T extends object>(
     if (it.kind === "mcp_tool" && typeof it.outputPreview === "string" && it.outputPreview.length > 120) {
       return { ...it, outputPreview: it.outputPreview.slice(0, 120) };
     }
+    if (it.kind === "virtual_browser") {
+      return {
+        id: it.id,
+        kind: it.kind,
+        action: it.action,
+        label: typeof it.label === "string" ? it.label.slice(0, 90) : "",
+        ...(typeof it.url === "string" ? { url: it.url.slice(0, 140) } : {}),
+        status: it.status,
+        ...(typeof it.durationMs === "number" ? { durationMs: it.durationMs } : {}),
+        ...(typeof it.error === "string" ? { error: it.error.slice(0, 120) } : {}),
+      };
+    }
     return it;
   }) as T[];
 }

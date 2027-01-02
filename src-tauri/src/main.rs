@@ -1,7 +1,9 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 use std::fs;
-use std::path::{Path, PathBuf};
+#[cfg(not(debug_assertions))]
+use std::path::Path;
+use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
 use std::sync::Mutex;
 use std::thread;
@@ -11,22 +13,27 @@ use tauri::tray::{MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, Tray
 use tauri::{Manager, RunEvent, WindowEvent};
 
 mod browser;
+mod embedded_browser;
 mod process;
 mod resident;
 mod window;
 mod workspace;
 
+use process::terminate_child_tree;
+#[cfg(not(debug_assertions))]
 use process::{
     is_gateway_http_ready, load_env_file, open_desktop_log_stdio_pair, pick_gateway_port,
-    pick_port, terminate_child_tree, wait_for_http_ready,
+    pick_port, wait_for_http_ready,
 };
 use resident::{
     tray_menu_items, CloseAction, ResidentLifecycle, ResidentLifecycleSnapshot,
     TRAY_MENU_FULL_EXIT_ID, TRAY_MENU_OPEN_ID,
 };
-use window::{reveal_main_and_close_splash, set_splash_status};
+use window::reveal_main_and_close_splash;
+#[cfg(not(debug_assertions))]
+use window::set_splash_status;
 
-#[cfg(target_os = "windows")]
+#[cfg(all(target_os = "windows", not(debug_assertions)))]
 use process::win_job;
 
 #[cfg(target_os = "windows")]
@@ -212,6 +219,7 @@ fn terminate_owned_children_and_cleanup(app: &tauri::AppHandle) {
         }
     }
     browser::close_all_in_app_browsers(app);
+    embedded_browser::close_all_embedded_tabs(app);
     if let Ok(mut tray_guard) = app.state::<TrayHandle>().0.lock() {
         let _ = tray_guard.take();
     }
@@ -237,6 +245,7 @@ fn main() {
         .manage(GatewayChild(Mutex::new(None)))
         .manage(TrayHandle(Mutex::new(None)))
         .manage(ResidentLifecycle::default())
+        .manage(embedded_browser::EmbeddedBrowserState::default())
         .manage(window::SplashBoot::new())
         .on_window_event(|window, event| {
             if window.label() == "main" {
@@ -246,6 +255,7 @@ fn main() {
                         CloseAction::HideToTray => {
                             api.prevent_close();
                             browser::close_all_in_app_browsers(window.app_handle());
+                            embedded_browser::set_all_embedded_visible(window.app_handle(), false);
                             let _ = window.hide();
                         }
                         CloseAction::KeepVisibleTrayUnavailable => {
@@ -261,6 +271,7 @@ fn main() {
             if payload.event() == tauri::webview::PageLoadEvent::Finished {
                 if webview.label() != "main" {
                     browser::handle_browser_page_load(webview, payload.url());
+                    embedded_browser::handle_embedded_page_load(webview, payload.url());
                     return;
                 }
                 let path = payload.url().path().to_string();
@@ -281,6 +292,17 @@ fn main() {
             open_desktop_auth,
             browser::open_in_app_browser,
             browser::close_in_app_browser,
+            embedded_browser::vb_get_state,
+            embedded_browser::vb_ensure_tab,
+            embedded_browser::vb_create_tab,
+            embedded_browser::vb_select_tab,
+            embedded_browser::vb_close_tab,
+            embedded_browser::vb_navigate,
+            embedded_browser::vb_history,
+            embedded_browser::vb_set_bounds,
+            embedded_browser::vb_set_visible,
+            embedded_browser::vb_set_ai_overlay,
+            embedded_browser::vb_reset_all,
             window::focus_main_window,
             window::window_minimize,
             window::window_toggle_maximize,
@@ -451,6 +473,7 @@ fn main() {
                         .env("HOSTNAME", "127.0.0.1")
                         .env("NODE_ENV", "production")
                         .env("BITTER_LOCAL_MODE", "1")
+                        .env("BITTER_NATIVE_BROWSER", "1")
                         .stdout(server_stdout)
                         .stderr(server_stderr);
 

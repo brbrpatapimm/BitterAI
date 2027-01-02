@@ -1,4 +1,6 @@
-import { getCompactLiveBrowserContext } from "@/lib/browser-cdp";
+import { getCompactLiveBrowserContext, getCdpStatus, ISOLATED_CDP_PORT } from "@/lib/browser-cdp";
+import { getLiveMirrorInternalState } from "@/lib/browser/live-mirror-state";
+import { listCdpPageTabs } from "@/lib/browser/pool";
 import { buildDeepCodingContextBlock } from "@/lib/code-quality";
 import { matchAutoTriggeredSkills } from "@/lib/skills-store";
 import {
@@ -10,7 +12,9 @@ import { inspectWorkspaceStack } from "@/lib/project-intel";
 import { buildLiveScreenContextPrompt } from "@/lib/screen-monitor";
 import { buildRepoOperationalBrief } from "@/lib/repo-learning";
 import { buildPromptMasterBrief } from "@/lib/prompt-master";
+import { buildReasoningProtocolDirective } from "@/lib/reasoning/engine";
 import { buildLazyMcpDirectoryPrompt } from "@/lib/token-optimizer";
+import { listCrossTurnMcpAuthBlocks } from "@/lib/mcp/tool-guards";
 
 interface BuildTurnPromptBlocksInput {
   agentPrefs: import("@/lib/agent-context").AgentPreferences;
@@ -26,6 +30,7 @@ interface BuildTurnPromptBlocksInput {
   isExplicitControlSession: boolean;
   canUseLocalFs: boolean;
   message: string;
+  turnFocus?: import("@/lib/chat/turn-focus-resolver").TurnFocusResolution;
   historyRows?: Array<{ role?: string | null; content?: string | null }>;
   recentContextText: string;
   isPlanMode: boolean;
@@ -51,6 +56,7 @@ export async function buildTurnPromptBlocks({
     isExplicitControlSession,
     canUseLocalFs,
     message,
+    turnFocus,
     historyRows,
     recentContextText,
     isPlanMode,
@@ -126,9 +132,22 @@ export async function buildTurnPromptBlocks({
       : "";
 
   const buildMcpPrompt = () => {
+    const unavailableMcpMap = listCrossTurnMcpAuthBlocks();
     const mcpInstructionBlocks: string[] = [];
+    const unavailableLines: string[] = [];
     const seenInstructionServers = new Set<string>();
+    const seenUnavailableServers = new Set<string>();
     for (const b of activeMcpBindings) {
+      const blockedReason = unavailableMcpMap.get(b.server.id);
+      if (blockedReason) {
+        if (!seenUnavailableServers.has(b.server.id)) {
+          seenUnavailableServers.add(b.server.id);
+          unavailableLines.push(
+            `- ${b.server.name} MCP is currently UNAVAILABLE (${blockedReason}) — do NOT call its MCP tools; use \`virtual_browser\` on the website instead.`
+          );
+        }
+        continue;
+      }
       if (!b.serverInstructions || seenInstructionServers.has(b.server.id)) continue;
       seenInstructionServers.add(b.server.id);
       mcpInstructionBlocks.push(
@@ -138,11 +157,12 @@ export async function buildTurnPromptBlocks({
     const mcpPromptBlock =
       activeMcpBindings.length > 0
         ? useLazyMcpCatalog
-          ? buildLazyMcpDirectoryPrompt(activeMcpBindings)
+          ? buildLazyMcpDirectoryPrompt(activeMcpBindings, unavailableMcpMap)
           : [
               "",
               "<connected_mcp_servers>",
               `Live MCP tools attached (${activeMcpBindings.length} mcp__* functions). Call directly when relevant.`,
+              ...unavailableLines,
               ...mcpInstructionBlocks,
               "</connected_mcp_servers>",
             ].join("\n")
@@ -155,9 +175,24 @@ export async function buildTurnPromptBlocks({
     const shouldProbeBrowserCdp =
       isExplicitDesktopFastTurn &&
       !/\b(roblox|notepad|vlc|calc|calculator|paint|explorer)\b/i.test(controlCmd.instruction);
-    const liveBrowserContextBlock = shouldProbeBrowserCdp
+    let liveBrowserContextBlock = shouldProbeBrowserCdp
       ? await getCompactLiveBrowserContext()
       : "";
+    // Always inject lightweight (~25 token) Built-in Browser awareness whenever port 9229 is active
+    // so follow-up prompts ("click this button", "check errors on this page") work seamlessly.
+    if (isLocalMode && !liveBrowserContextBlock && turnFocus?.includeBrowserContext !== false) {
+      const builtInStatus = await getCdpStatus(ISOLATED_CDP_PORT, false).catch(() => null);
+      if (builtInStatus?.connected) {
+        const tabs = await listCdpPageTabs(ISOLATED_CDP_PORT, false).catch(() => []);
+        const activeTabId = getLiveMirrorInternalState().activeTabId;
+        const active = (activeTabId ? tabs.find((t) => t.id === activeTabId) : null) ?? tabs[0];
+        if (active) {
+          const safeTitle = (active.title || "Untitled").replace(/[\r\n]+/g, " ").slice(0, 72);
+          const safeUrl = (active.url || "").replace(/[\r\n]+/g, " ").slice(0, 140);
+          liveBrowserContextBlock = `[Background Built-in Browser Tab: "${safeTitle}" (${safeUrl}), ${tabs.length} tab(s). Use \`virtual_browser\` ONLY if the user refers to this tab/website — never let an unrelated leftover tab hijack questions about the local workspace or Bitter AI itself. When executing a browser task, finish end-to-end: click routine interstitials/rewarded-ad/continue/start buttons and call \`virtual_browser(action="wait_for", ...)\` to wait through videos, timers, redirects, or server boots until the final state is verified; pause for the user ONLY on CAPTCHA, private login/2FA credentials, payment/checkout, or destructive actions.]`;
+        }
+      }
+    }
     const desktopIntelligenceBlock =
       isExplicitDesktopFastTurn || isExplicitControlSession
         ? [
@@ -246,9 +281,19 @@ export async function buildTurnPromptBlocks({
         : "";
     return { autoTriggeredSkills, autoSkillsBlock };
   };
+  const reasoningProtocolBlock = buildReasoningProtocolDirective({
+    message,
+    complexityTier: earlyComplexity.tier,
+    isPlanMode,
+    isDeepCoding,
+    autoDeepResearch,
+    isDesktopControlTurn,
+    canUseLocalFs,
+  }).promptBlock;
   const { autoTriggeredSkills, autoSkillsBlock } = selectTriggeredSkills();
   return {
     promptMasterBlock,
+    reasoningProtocolBlock,
     skillsPromptBlock,
     autoSkillsBlock,
     mcpPromptBlock,

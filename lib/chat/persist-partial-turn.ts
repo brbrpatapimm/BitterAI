@@ -1,4 +1,5 @@
 import { buildPartialAssistantContent, compactToolItemsForDb, hasSubstantiveProgress } from "@/lib/model-failover";
+import { stripGoalSentinels } from "@/lib/chat/goal-parser";
 import { recordLocalSessionMessage } from "@/lib/local-sessions";
 import { buildTurnOutcomeItem } from "@/lib/chat/turn-outcome/decision";
 import { applyIncomingSessionEvent, readSessionRecoverySnapshot } from "@/lib/chat/session-recovery";
@@ -30,10 +31,22 @@ export function createPartialPersistence({
   const buildNormalizedToolSummary = () =>
     collectedToolItems.map((item) => {
       const rec = item as unknown as Record<string, unknown>;
+      const vbName =
+        rec.kind === "virtual_browser" && typeof rec.action === "string"
+          ? `virtual_browser/${rec.action}`
+          : undefined;
+      const vbPath =
+        rec.kind === "virtual_browser"
+          ? typeof rec.url === "string" && rec.url
+            ? rec.url
+            : typeof rec.label === "string"
+              ? rec.label
+              : undefined
+          : undefined;
       return {
         kind: typeof rec.kind === "string" ? rec.kind : undefined,
-        name: typeof rec.name === "string" ? rec.name : undefined,
-        path: typeof rec.path === "string" ? rec.path : undefined,
+        name: vbName ?? (typeof rec.name === "string" ? rec.name : undefined),
+        path: typeof rec.path === "string" ? rec.path : vbPath,
         command: typeof rec.command === "string" ? rec.command : undefined,
         status: typeof rec.status === "string" ? rec.status : undefined,
       };
@@ -45,10 +58,11 @@ export function createPartialPersistence({
     interruptReason: string,
     turnOutcome?: TurnCompletionOutcome
   ) => {
+    const cleanedAssistantText = stripGoalSentinels(toolTurn.assistantText);
     const normalizedTools = buildNormalizedToolSummary();
     const planForCheckpoint = turnProgress.activePlanSnapshotForInterrupt;
     if (
-      !hasSubstantiveProgress(toolTurn.assistantText, normalizedTools) &&
+      !hasSubstantiveProgress(cleanedAssistantText, normalizedTools) &&
       !planForCheckpoint.some((s) => s.status === "done")
     ) {
       return null;
@@ -60,7 +74,7 @@ export function createPartialPersistence({
     );
     if (
       interruptReason === "Stopped by user." &&
-      !toolTurn.assistantText.trim() &&
+      !cleanedAssistantText.trim() &&
       !hasRealMutationItem
     ) {
       return null;
@@ -93,7 +107,7 @@ export function createPartialPersistence({
     const checkPreviousPartialResult = await checkPreviousPartial();
     if (checkPreviousPartialResult?.action === "returnValue") return checkPreviousPartialResult.value;
     const partialContent = buildPartialAssistantContent(
-      toolTurn.assistantText,
+      cleanedAssistantText,
       normalizedTools,
       interruptReason,
       planForCheckpoint

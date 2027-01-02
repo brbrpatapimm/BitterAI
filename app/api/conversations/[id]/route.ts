@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { resolveAuth } from "@/lib/auth";
+import { updateLocalSessionTitle } from "@/lib/local-sessions";
 import { NO_WORKSPACE_NAMESPACE } from "@/lib/session-memory/scope";
 import { purgeSessionMemoryScope } from "@/lib/session-memory/store";
 import { isSessionMemoryEnabled } from "@/lib/session-memory/types";
@@ -76,6 +77,10 @@ export async function PATCH(
   }
   if (!data) {
     return NextResponse.json({ error: "Conversation not found" }, { status: 404 });
+  }
+
+  if (typeof data.title === "string" && data.title.trim()) {
+    updateLocalSessionTitle(id, data.title);
   }
 
   return NextResponse.json({ conversation: data });

@@ -4,6 +4,7 @@ import * as React from "react";
 import ReactMarkdown, { type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { completeMarkdown } from "@/components/ui/markdown";
+import { stripLeakedGoalMarkersForDisplay } from "@/components/app/chat/chat-helpers";
 
 type HastNode = {
   type: string;
@@ -327,7 +328,9 @@ export function SmoothStreamingMarkdown({
   }, [text, streaming, onRevealedLengthChange, onProgress, onComplete]);
 
   const isStillRevealing = streaming || revealedLen < text.length;
-  const visibleSlice = isStillRevealing ? text.slice(0, revealedLen) : text;
+  const visibleSlice = stripLeakedGoalMarkersForDisplay(
+    isStillRevealing ? text.slice(0, revealedLen) : text
+  );
 
   const { stablePrefix, liveTail } = React.useMemo(
     () => (isStillRevealing ? splitStableMarkdownPrefix(visibleSlice) : { stablePrefix: "", liveTail: visibleSlice }),

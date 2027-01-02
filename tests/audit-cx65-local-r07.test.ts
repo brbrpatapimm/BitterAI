@@ -48,6 +48,7 @@ describe("Sub-agent provider dispatch", () => {
     { id: "custom-9router::blocked-c", name: "Blocked C", supportsTools: true, available: true },
     { id: "openrouter::no-tools", name: "No Tools", supportsTools: false, available: true },
     { id: "openrouter::exhausted", name: "Exhausted", supportsTools: true, available: true, executionStatus: "exhausted" },
+    { id: "claude-cli::sonnet", name: "Claude CLI Sonnet", supportsTools: true, available: true },
   ];
 
 function batch(primary: string, backup?: string){
@@ -73,15 +74,15 @@ function batch(primary: string, backup?: string){
     }))
     return {seen, peak:()=>peak}
   }
-  test("R07: two concurrent groups using the same CLI must share one slot",async()=>{
-    const m=providerMonitor(), cli=catalog[0].id
+  test("R07: two concurrent groups using the same serialized CLI must share one slot",async()=>{
+    const m=providerMonitor(), cli="claude-cli::sonnet"
     const r=await Promise.all([batch(cli),batch(cli)])
     expect(r.flat().every(x=>x.status==='done')).toBe(true)
     expect(m.seen.filter(id => id === cli)).toHaveLength(2)
     expect(m.peak()).toBe(1)
   })
-  test("R07: two API workers falling back to the same CLI must share one slot",async()=>{
-    const m=providerMonitor(), cli=catalog[0].id
+  test("R07: two API workers falling back to the same serialized CLI must share one slot",async()=>{
+    const m=providerMonitor(), cli="claude-cli::sonnet"
     const r=await runParallelSubagents({
       tasks:['one','two'].map(role=>({role,preset:'reviewer' as const,prompt:'review',allowWrite:false})),
       modelChain:[catalog[2].id,cli], parentSelectedModel:catalog[2].id,
@@ -106,8 +107,8 @@ function batch(primary: string, backup?: string){
     expect(r[0].status).toBe("failed")
   })
 
-  test("R07: an aborted waiter never acquires a CLI slot and later callers can run", async () => {
-    const model = catalog[0].id;
+  test("R07: an aborted waiter never acquires a serialized CLI slot and later callers can run", async () => {
+    const model = "claude-cli::sonnet";
     const active = new AbortController();
     const cancelled = new AbortController();
     const release = await reserveProviderRequest(model, active.signal);

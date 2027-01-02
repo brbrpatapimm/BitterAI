@@ -147,8 +147,27 @@ export async function handleCandidateFailure({
   };
   const { followUpCandidate, hasFollowUp, errMsg, errStatus } = prepareFallbackAfterFailure();
   const retryRejectedModel = () => {
-    // If a model entered a self-talk monologue loop or resolved to a safety classifier / roleplay model, switch immediately to next healthy model
+    // If a model entered a self-talk monologue/degeneracy loop or resolved to a safety classifier / roleplay model,
+    // first retry once on a clean fresh thread for stateful CLI models (preserving reasoning effort!), then fail over.
     if (attempt.monologueLoopReason || attempt.nonAgentModelReason) {
+      const isStatefulCliModel = /^(?:antigravity|codex-cli|claude-cli)::/i.test(
+        attempt.winningModel
+      );
+      if (
+        attempt.monologueLoopReason &&
+        isStatefulCliModel &&
+        !stepProgress.forceFreshSessionForRetry &&
+        attempt.winnerRole === "primary"
+      ) {
+        stepProgress.forceFreshSessionForRetry = true;
+        send("status", {
+          message: "Resetting degraded thread · Retrying on fresh session...",
+          fromModel: attempt.winningModel,
+          toModel: attempt.winningModel,
+        });
+        cursor.index -= 1;
+        return "continue" as const;
+      }
       if (attempt.nonAgentModelReason || !isExplicitModelSelection) {
         markModelTemporarilyUnavailable(attempt.winningModel, 90_000);
         if (toolTurn.modelUsed && toolTurn.modelUsed !== attempt.winningModel) {

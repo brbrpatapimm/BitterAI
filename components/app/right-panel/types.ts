@@ -56,6 +56,7 @@ export interface RightPanelProps {
   onClearTerminal: () => void;
   runningCommand: boolean;
   isDesktop?: boolean;
+  browserObstructed?: boolean;
   terminalMode?: "local" | "cloud";
   localCwd?: string;
   workspaceId?: string;

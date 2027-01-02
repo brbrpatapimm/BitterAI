@@ -6,6 +6,8 @@ export {
   extractComparisonEntities,
   buildResearchAngles,
   buildRecursiveFollowUpQueries,
+  decomposeResearchSubQuestions,
+  isPrimarySourceUrl,
 } from "@/lib/deep-research/planner";
 export {
   scoreResearchCandidate,

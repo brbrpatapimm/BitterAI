@@ -98,6 +98,7 @@ export async function handlePreviewWeb(context: ToolExecutionContext): Promise<T
       viewports,
       fullPage,
       waitMs,
+      signal: request.signal,
       ...(interactions.length > 0 ? { interactions } : {}),
     });
     toolsUsed.push("preview_web");

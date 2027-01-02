@@ -1,10 +1,14 @@
 "use client";
 
+import type { SurfaceColorOverrides } from "@/lib/appearance/color-math";
+
 export interface AppearanceThemePreset {
   id: string;
   name: string;
   mode: "dark" | "light";
   isCustom?: boolean;
+  /** Optional per-surface overrides saved with a custom preset (topbar, overview, etc.) */
+  surfaceColors?: SurfaceColorOverrides;
   /** 4 swatch strips: [background, surface, accent, text] */
   swatches: [string, string, string, string];
   vars: {
@@ -35,6 +39,7 @@ export interface AppearanceSettings {
   interfaceGrid: boolean;
   fontId: string;
   customThemes: AppearanceThemePreset[];
+  surfaceColors?: SurfaceColorOverrides;
 }
 
 export const APPEARANCE_STORAGE_KEY = "bitter_appearance_v1";
@@ -174,4 +179,5 @@ export const DEFAULT_APPEARANCE: AppearanceSettings = {
   interfaceGrid: false,
   fontId: "inter",
   customThemes: [],
+  surfaceColors: {},
 };

@@ -2,12 +2,15 @@ import "server-only";
 
 import {
   getActiveBrowserCdpPort,
+  getLiveMirrorInternalState,
   isManualControlPaused,
   reportAiBrowserActivity,
 } from "./live-mirror-state";
 import {
+  fetchCdpHttp,
   invalidateCdpTabsCache,
   listCdpPageTabs,
+  normalizeCdpWsUrl,
   normalizeHttpUrl,
   pickBestTab,
   sleep,
@@ -17,13 +20,41 @@ import { type CdpActionResult } from "./types";
 
 async function tryCreateNewTabHttp(url: string, port: number): Promise<CdpActionResult | null> {
   try {
-    const created = await fetch(`http://127.0.0.1:${port}/json/new?${encodeURIComponent(url)}`, {
+    const created = await fetchCdpHttp(port, `/json/new?${encodeURIComponent(url)}`, {
       method: "PUT",
-      cache: "no-store",
+      timeoutMs: 2_500,
     });
-    if (!created.ok) return null;
+    if (!created || !created.ok) return null;
     invalidateCdpTabsCache(port);
-    const info = (await created.json()) as { title?: string; url?: string };
+    const info = (await created.json()) as {
+      id?: string;
+      title?: string;
+      url?: string;
+      webSocketDebuggerUrl?: string;
+    };
+    const mirrorState = getLiveMirrorInternalState();
+    if (info.id) mirrorState.activeTabId = info.id;
+    const normalizedWsUrl = info.webSocketDebuggerUrl
+      ? normalizeCdpWsUrl(info.webSocketDebuggerUrl)
+      : "";
+    if (normalizedWsUrl) {
+      mirrorState.activeTabWsUrl = normalizedWsUrl;
+      try {
+        const sess = await CdpSession.acquire(normalizedWsUrl, 3_000);
+        await sess.send("Page.bringToFront", {}, 1_200).catch(() => {});
+        const settled = await waitForNavigationSettle(sess, "about:blank", info.title || "", url);
+        return {
+          ok: true,
+          method: "cdp_background_new_tab",
+          verifiedChanged: true,
+          url: settled.href || info.url || url,
+          title: settled.title || info.title || url,
+          detail: `Opened new background tab at ${settled.href || info.url || url}`,
+        };
+      } catch {
+        // Fall through with initial metadata if newly created tab context is still initializing
+      }
+    }
     return {
       ok: true,
       method: "cdp_background_new_tab",
@@ -37,20 +68,43 @@ async function tryCreateNewTabHttp(url: string, port: number): Promise<CdpAction
   }
 }
 
+function normalizeComparableUrl(raw: string): string {
+  return (raw || "")
+    .trim()
+    .toLowerCase()
+    .replace(/^https?:\/\/(?:www\.)?/, "")
+    .replace(/\/+$/, "");
+}
+
 async function waitForNavigationSettle(
   session: CdpSession,
   beforeUrl: string,
-  beforeTitle: string
+  beforeTitle: string,
+  targetUrl?: string
 ): Promise<{ href: string; title: string }> {
   let finalState = { href: beforeUrl, title: beforeTitle };
-  for (let i = 0; i < 15; i++) {
-    await sleep(300);
-    const state = await session.evalJson<{ href: string; title: string; readyState: string }>(
-      `({ href: location.href, title: document.title, readyState: document.readyState })`
-    );
-    if (state?.href) {
-      finalState = { href: state.href, title: state.title };
-      if (state.href !== beforeUrl && state.readyState !== "loading") break;
+  const targetNorm = targetUrl ? normalizeComparableUrl(targetUrl) : "";
+  const beforeNorm = normalizeComparableUrl(beforeUrl);
+  const isSameUrlNav = Boolean(targetNorm && beforeNorm && targetNorm === beforeNorm);
+  for (let i = 0; i < 25; i++) {
+    await sleep(90);
+    try {
+      const state = await session.evalJson<{ href: string; title: string; readyState: string }>(
+        `({ href: location.href, title: document.title, readyState: document.readyState })`
+      );
+      if (state?.href) {
+        finalState = { href: state.href, title: state.title };
+        if (state.href !== beforeUrl && state.readyState !== "loading") break;
+        if (
+          i >= 2 &&
+          state.readyState === "complete" &&
+          (isSameUrlNav || (targetNorm && normalizeComparableUrl(state.href).includes(targetNorm)))
+        ) {
+          break;
+        }
+      }
+    } catch {
+      // Cross-origin navigation destroys the old execution context mid-transition; retry next poll
     }
   }
   return finalState;
@@ -85,7 +139,11 @@ export async function cdpNavigate(
   }
 
   const tabs = await listCdpPageTabs(port);
-  const tab = pickBestTab(tabs, tabMatch);
+  const mirrorState = getLiveMirrorInternalState();
+  const tab =
+    (tabMatch ? pickBestTab(tabs, tabMatch) : null) ??
+    (mirrorState.activeTabId ? tabs.find((t) => t.id === mirrorState.activeTabId) : null) ??
+    pickBestTab(tabs, tabMatch);
   if (!tab?.webSocketDebuggerUrl) {
     return {
       ok: false,
@@ -97,7 +155,17 @@ export async function cdpNavigate(
   const session = await CdpSession.acquire(tab.webSocketDebuggerUrl);
   try {
     if (openNewTab) {
-      await session.send("Target.createTarget", { url });
+      const targetRes = await session.send("Target.createTarget", { url });
+      invalidateCdpTabsCache(port);
+      const newTargetId = typeof targetRes.targetId === "string" ? targetRes.targetId : "";
+      if (newTargetId) {
+        mirrorState.activeTabId = newTargetId;
+        const freshTabs = await listCdpPageTabs(port, true);
+        const createdTab = freshTabs.find((t) => t.id === newTargetId);
+        if (createdTab?.webSocketDebuggerUrl) {
+          mirrorState.activeTabWsUrl = createdTab.webSocketDebuggerUrl;
+        }
+      }
       return {
         ok: true,
         method: "cdp_background_new_tab",
@@ -108,10 +176,14 @@ export async function cdpNavigate(
       };
     }
 
+    mirrorState.activeTabId = tab.id;
+    mirrorState.activeTabWsUrl = tab.webSocketDebuggerUrl;
     const beforeUrl = tab.url;
+    await session.send("Page.bringToFront", {}, 1_200).catch(() => {});
     await session.send("Page.enable");
     await session.send("Page.navigate", { url });
-    const finalState = await waitForNavigationSettle(session, beforeUrl, tab.title);
+    const finalState = await waitForNavigationSettle(session, beforeUrl, tab.title, url);
+    invalidateCdpTabsCache(port);
 
     const verifiedChanged =
       finalState.href.toLowerCase() !== beforeUrl.toLowerCase() ||
@@ -135,8 +207,6 @@ export async function cdpNavigate(
       method: "cdp_background_navigate",
       error: err instanceof Error ? err.message : "CDP navigation failed",
     };
-  } finally {
-    session.close();
   }
 }
 
@@ -238,7 +308,5 @@ export async function cdpControlVideo(
       method: "cdp_video_control",
       error: err instanceof Error ? err.message : "CDP video control failed",
     };
-  } finally {
-    session.close();
   }
 }

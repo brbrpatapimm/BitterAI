@@ -150,15 +150,40 @@ export async function handleSpawnSubagents(context: ToolExecutionContext): Promi
       3
     );
 
+    // Initialize one turn-scoped token pool scaled realistically with fan-out so multi-step
+    // sub-agents and Wave 2 workers never hit artificial zero-allowance errors at step 4,
+    // without ever wiping accumulated spend history if a ledger already exists for this turn.
     if (!toolTurn.teamBudget) {
+      const requiredPoolTokens = Math.max(320_000, specs.length * 80_000);
       toolTurn.teamBudget = createTeamBudgetLedger({
         rootRunId: turnCheckpointId || groupId,
-        totalTokens: 64_000,
-        synthesisReserveTokens: 8_000,
-        verificationReserveTokens: 6_000,
+        totalTokens: requiredPoolTokens,
+        synthesisReserveTokens: 16_000,
+        verificationReserveTokens: 12_000,
         isPlanMode,
       });
     }
+
+    const usageContext: import("@/lib/metrics/usage-producer").UsageProducerContext | undefined =
+      context.auth?.userId && (toolTurn.currentLocalCwd || context.activeWorkspaceId)
+        ? {
+            ownerId: context.auth.userId,
+            workspaceRoot: toolTurn.currentLocalCwd || context.activeWorkspaceId || "",
+            taskId: context.activeConversationId || groupId,
+            agentRole: "subagent",
+          }
+        : undefined;
+
+    const liveSnapshots: SubagentGroupItem["agents"] = specs.map((spec, idx) => ({
+      id: `pending_${idx}`,
+      groupId,
+      role: spec.role.trim() || `Sub-Agent ${idx + 1}`,
+      prompt: spec.prompt.trim(),
+      status: "running",
+      stepsCount: 0,
+      summary: "",
+    }));
+    send("subagent_update", { id: groupId, agents: liveSnapshots.map((s) => ({ ...s })) });
 
     const results: SubagentGroupItem["agents"] = new Array(specs.length);
     for (const wave of wavePlan.waves) {
@@ -183,19 +208,40 @@ export async function handleSpawnSubagents(context: ToolExecutionContext): Promi
         allowMutations: !isPlanMode,
         isPlanMode,
         teamBudget: toolTurn.teamBudget,
+        usageContext,
+        initialTaintSources: toolTurn.taintSources,
         fileMap,
         signal: request.signal,
         checkpointId: turnCheckpointId,
         checkpointOwner,
-        onGroupUpdate: (agents) => {
-          send("subagent_update", { id: groupId, agents });
+        onGroupUpdate: (waveAgents) => {
+          for (let i = 0; i < waveIndices.length; i++) {
+            if (waveAgents[i]) {
+              liveSnapshots[waveIndices[i]] = waveAgents[i];
+            }
+          }
+          send("subagent_update", { id: groupId, agents: liveSnapshots.map((s) => ({ ...s })) });
         },
       });
       for (let i = 0; i < waveIndices.length; i++) {
         results[waveIndices[i]] = waveRes[i];
+        if (waveRes[i]) liveSnapshots[waveIndices[i]] = waveRes[i];
       }
     }
     const finalResults = results.filter(Boolean);
+
+    // Propagate untrusted web taint from any delegated sub-agent back into the parent turn
+    for (const r of finalResults) {
+      if (Array.isArray(r.taintSources) && r.taintSources.length > 0) {
+        toolTurn.taintSources = toolTurn.taintSources ?? [];
+        for (const src of r.taintSources) {
+          const tagged = `subagent:${src}`;
+          if (!toolTurn.taintSources.includes(tagged)) {
+            toolTurn.taintSources.push(tagged);
+          }
+        }
+      }
+    }
 
     const groupItem: SubagentGroupItem = {
       id: groupId,
@@ -242,7 +288,8 @@ export async function handleMessageSubagent(context: ToolExecutionContext): Prom
     request,
     turnCheckpointId,
     checkpointOwner,
-   } = context;
+    toolTurn,
+  } = context;
   const subId = String(args.subagent_id ?? args.subagentId ?? "").trim();
   const followMsg = String(args.message ?? "").trim();
   if (!subId || !followMsg) {
@@ -274,7 +321,17 @@ export async function handleMessageSubagent(context: ToolExecutionContext): Prom
       checkpointId: turnCheckpointId,
       checkpointOwner,
       liveModels: liveCatalog.models,
+      initialTaintSources: toolTurn.taintSources,
     });
+    if (Array.isArray(res.taintSources) && res.taintSources.length > 0) {
+      toolTurn.taintSources = toolTurn.taintSources ?? [];
+      for (const src of res.taintSources) {
+        const tagged = src.startsWith("subagent:") ? src : `subagent:${src}`;
+        if (!toolTurn.taintSources.includes(tagged)) {
+          toolTurn.taintSources.push(tagged);
+        }
+      }
+    }
     chatMessages.push({
       role: "tool",
       tool_call_id: call.id,

@@ -1,6 +1,6 @@
 import "server-only";
 
-import { getActiveBrowserCdpPort, reportAiBrowserActivity } from "./live-mirror-state";
+import { getActiveBrowserCdpPort, getLiveMirrorInternalState, reportAiBrowserActivity } from "./live-mirror-state";
 import { buildPageExtractScript } from "./page-extract-script";
 import { listCdpPageTabs, pickBestTab } from "./pool";
 import { CdpSession } from "./session";
@@ -14,8 +14,9 @@ export async function cdpExtractPageContent(
   },
   port = getActiveBrowserCdpPort()
 ): Promise<CdpActionResult> {
-  const tabs = await listCdpPageTabs(port, true);
-  const tab = pickBestTab(tabs, options?.tabMatch);
+  let tabs = await listCdpPageTabs(port, false);
+  if (tabs.length === 0) tabs = await listCdpPageTabs(port, true);
+  const tab = pickBestTab(tabs, options?.tabMatch, getLiveMirrorInternalState().activeTabId);
   if (!tab?.webSocketDebuggerUrl) {
     return {
       ok: false,

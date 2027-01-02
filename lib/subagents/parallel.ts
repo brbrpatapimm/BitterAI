@@ -91,6 +91,7 @@ export async function resumeSubagentSession(params: {
   maxSteps?: number;
   perStepTimeoutMs?: number;
   liveModels?: AvailableModel[];
+  initialTaintSources?: readonly string[];
   onProgress?: (update: SubagentRunResult) => void;
   runnerOverride?: (session: PersistedSubagentSession, message: string) => Promise<string>;
 }): Promise<SubagentRunResult> {
@@ -204,6 +205,7 @@ export async function resumeSubagentSession(params: {
     perStepTimeoutMs: params.perStepTimeoutMs,
     reuseId: sess.id,
     existingMessages: sess.messages,
+    initialTaintSources: Array.from(new Set([...(sess.taintSources ?? []), ...(params.initialTaintSources ?? [])])),
     onProgress: params.onProgress,
   });
 }
@@ -488,6 +490,8 @@ export async function runParallelSubagents(params: {
   budgetPool?: DelegationBudgetPool;
   teamBudget?: TeamBudgetLedger;
   parentBudgetConfig?: TeamBudgetConfig;
+  usageContext?: import("@/lib/metrics/usage-producer").UsageProducerContext;
+  initialTaintSources?: readonly string[];
   onGroupUpdate?: (agents: SubagentRunResult[]) => void;
 }): Promise<SubagentRunResult[]> {
   const bounded = params.tasks.slice(0, MAX_PARALLEL_SUBAGENTS);
@@ -571,9 +575,9 @@ export async function runParallelSubagents(params: {
       dispatchPlan ? dispatchPlan.recommendedConcurrency : (params.maxConcurrency ?? SUBAGENT_CONCURRENCY_LIMIT)
     )
   );
-  // Per-provider concurrency gates (R07): single-session CLI daemons stay serialized (1), API providers cap at 2.
+  // Per-provider concurrency gates (R07): cap-aware queue prevents writer cap breaches & reader starvation.
   const providerActive = new Map<string, number>();
-  const providerWaiters = new Map<string, Array<() => void>>();
+  const providerWaiters = new Map<string, Array<{ cap: number; wake: () => void }>>();
   const acquireProviderSlot = async (
     modelId: string | undefined,
     signal: AbortSignal,
@@ -585,19 +589,22 @@ export async function runParallelSubagents(params: {
       if (signal.aborted) throw new Error("Aborted while waiting for provider slot");
       await new Promise<void>((resolve) => {
         const list = providerWaiters.get(provider) ?? [];
+        const entry = {
+          cap,
+          wake: () => {
+            signal.removeEventListener("abort", onAbort);
+            resolve();
+          },
+        };
         const onAbort = () => {
           const cur = providerWaiters.get(provider);
           if (cur) {
-            const idx = cur.indexOf(wake);
+            const idx = cur.indexOf(entry);
             if (idx >= 0) cur.splice(idx, 1);
           }
           resolve();
         };
-        const wake = () => {
-          signal.removeEventListener("abort", onAbort);
-          resolve();
-        };
-        list.push(wake);
+        list.push(entry);
         providerWaiters.set(provider, list);
         signal.addEventListener("abort", onAbort, { once: true });
       });
@@ -611,8 +618,11 @@ export async function runParallelSubagents(params: {
     providerActive.set(provider, next);
     const waiters = providerWaiters.get(provider);
     if (waiters && waiters.length > 0) {
-      const wake = waiters.shift()!;
-      wake();
+      const eligibleIdx = waiters.findIndex((w) => next < w.cap);
+      if (eligibleIdx >= 0) {
+        const [entry] = waiters.splice(eligibleIdx, 1);
+        entry.wake();
+      }
     }
   };
   let nextIdx = 0;
@@ -720,7 +730,7 @@ export async function runParallelSubagents(params: {
 
       const waitStart = Date.now();
       let acquiredSlot = false;
-      let res: SubagentRunResult;
+      let res: SubagentRunResult | undefined;
       try {
         await acquireProviderSlot(effectiveChain[0], params.signal, !wantsWrite);
         acquiredSlot = true;
@@ -742,6 +752,8 @@ export async function runParallelSubagents(params: {
           contextWindowByModel: contextWindowByModel.size > 0 ? contextWindowByModel : undefined,
           teamBudget: ledger ?? undefined,
           reservationId: childReservationId,
+          usageContext: params.usageContext,
+          initialTaintSources: params.initialTaintSources,
           fileMap: params.fileMap,
           signal: params.signal,
           checkpointId: params.checkpointId,
@@ -774,14 +786,18 @@ export async function runParallelSubagents(params: {
       } finally {
         if (acquiredSlot) releaseProviderSlot(effectiveChain[0]);
         if (params.budgetPool) {
-          params.budgetPool.release(leaseId, Math.max(0, snapshots[idx]?.stepsCount ?? 1));
+          params.budgetPool.release(leaseId, Math.max(0, res?.stepsCount ?? snapshots[idx]?.stepsCount ?? 1));
         }
-        if (ledger && childReservationId && !params.signal.aborted) {
-          ledger.releaseReservation(childReservationId, snapshots[idx]?.status === "done" ? "completed" : "failed");
+        if (ledger && childReservationId) {
+          if (params.signal.aborted) {
+            ledger.markReservationUnknown(childReservationId, "Sub-agent cancelled by abort signal");
+          } else {
+            ledger.releaseReservation(childReservationId, res?.status === "done" ? "completed" : "failed");
+          }
         }
       }
-      snapshots[idx] = res;
-      results[idx] = res;
+      snapshots[idx] = res!;
+      results[idx] = res!;
     }
   };
 

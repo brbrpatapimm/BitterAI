@@ -19,6 +19,19 @@ import { isSessionMemoryEnabled, SESSION_MEMORY_DOC_ID } from "@/lib/session-mem
 
 import type { ToolExecutionContext, ToolExecutionResult } from "./context";
 
+const EXPLICIT_SCHEDULE_INTENT_RE =
+  /\b(?:schedule|scheduled|jadwalkan|jadwal|cron|automat(?:e|ion|isasi)|otomatisasi|routine|rutin|recurring|berkala|periodic|periodik|every\s+\d+\s*(?:m|min|minute|minutes|h|hr|hour|hours|d|day|days)|every\s+(?:minute|hour|day|morning|night|evening|week|monday|tuesday|wednesday|thursday|friday|saturday|sunday)|setiap\s+(?:\d+\s*(?:menit|jam|hari)|menit|jam|hari|pagi|malam|minggu|senin|selasa|rabu|kamis|jumat|sabtu)|tiap\s+(?:\d+\s*(?:menit|jam|hari)|menit|jam|hari|pagi|malam|minggu)|hourly|daily|weekly|harian|mingguan|remind(?:er)?|ingatkan|monitor\s+terus|pantau\s+(?:terus|otomatis|berkala|rutin)|cek\s+(?:otomatis|berkala|rutin|tiap|setiap))\b/i;
+
+const SCHEDULE_NEGATION_RE =
+  /\b(?:jangan\s+(?:jadwalkan|bikin\s+jadwal|buat\s+jadwal|otomatis(?:asi)?|schedule)|do\s+not\s+schedule|don['’]t\s+schedule|no\s+(?:schedule|automation|cron))\b/i;
+
+export function hasExplicitScheduleIntent(userMessage: string | undefined): boolean {
+  const msg = (userMessage || "").trim();
+  if (!msg) return false;
+  if (SCHEDULE_NEGATION_RE.test(msg)) return false;
+  return EXPLICIT_SCHEDULE_INTENT_RE.test(msg);
+}
+
 export function handleScheduleAutomation(context: ToolExecutionContext): ToolExecutionResult {
   const {
     args,
@@ -28,10 +41,33 @@ export function handleScheduleAutomation(context: ToolExecutionContext): ToolExe
     toolsUsed,
     send,
     toolTurn,
+    message,
    } = context;
   const name = String(args.name ?? "Scheduled Routine").trim();
   const prompt = String(args.prompt ?? "").trim();
   const intervalMinutes = Number(args.interval_minutes ?? 60);
+  if (!hasExplicitScheduleIntent(message)) {
+    const errorMsg =
+      "Blocked: the user did not ask to create a recurring background automation in this turn. Do NOT silently schedule background jobs. Ask the user for explicit approval first (e.g. via `ask_user`) if you want to propose a recurring check.";
+    send("tool_call", {
+      name: "schedule_automation",
+      path: "blocked: user did not request scheduling",
+      status: "blocked",
+      blocked: true,
+      error: errorMsg,
+    });
+    chatMessages.push({
+      role: "tool",
+      tool_call_id: call.id,
+      content: JSON.stringify({
+        ok: false,
+        blocked: true,
+        policy: "explicit_schedule_consent",
+        error: errorMsg,
+      }),
+    });
+    return;
+  }
   if (!prompt) {
     chatMessages.push({
       role: "tool",

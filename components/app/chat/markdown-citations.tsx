@@ -3,7 +3,13 @@
 import * as React from "react";
 import { ArrowUpRight } from "lucide-react";
 import { cn } from "@/lib/utils";
-import { extractCleanHostname, extractShortDomainLabel, isExternalHttpUrl, splitTextWithBareDomains } from "@/lib/url-citation";
+import {
+  extractCleanHostname,
+  extractShortDomainLabel,
+  isExternalHttpUrl,
+  shouldRenderAsCitationPill,
+  splitTextWithBareDomains,
+} from "@/lib/url-citation";
 import { getFileExtensionBadge } from "./file-extension-badge";
 
 interface InlineCitationItem {
@@ -98,6 +104,7 @@ function extractInlineCitationFromNode(node: React.ReactNode): InlineCitationIte
         ? props.children
         : "";
   if (getFileExtensionBadge(text || props.href)) return null;
+  if (node.type !== InlineUrlPill && !shouldRenderAsCitationPill(props.href, text)) return null;
   return {
     href: props.href,
     label: extractShortDomainLabel(props.href),

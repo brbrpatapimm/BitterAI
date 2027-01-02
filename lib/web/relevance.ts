@@ -111,3 +111,72 @@ export function fuseVaneSearchResults(
     .slice(0, limit)
     .map((entry) => entry.item);
 }
+
+const EXACT_CODE_OR_VERSION_RE = /\b(?:[A-Z]{2,}[_-]\d{2,}|E[A-Z]{3,}|TS\d{4}|HTTP\s*\d{3}|v?\d+\.\d+(?:\.\d+)?)\b/g;
+
+function normalizeTitleKey(title: string): string {
+  return title
+    .toLowerCase()
+    .replace(/\s*[-|–—]\s*[^-|–—]{2,35}$/, "")
+    .replace(/[^a-z0-9]+/g, " ")
+    .trim();
+}
+
+/**
+ * Hybrid reranker (Recommendation #29):
+ * Combines exact keyword/error-code/version matching with token-coverage relevance
+ * and deduplicates syndicated copycat articles with identical headlines.
+ */
+export function rerankHybridSearchResults(
+  query: string,
+  results: WebSearchResult[],
+  limit = results.length
+): WebSearchResult[] {
+  if (results.length <= 1) return results.slice(0, limit);
+  const tokens = Array.from(new Set(extractMeaningfulTokens(query)));
+  const exactCodes = Array.from(new Set((query.match(EXACT_CODE_OR_VERSION_RE) ?? []).map((c) => c.toLowerCase())));
+  const seenTitleKeys = new Set<string>();
+
+  const scored: Array<{ item: WebSearchResult; score: number; origIdx: number }> = [];
+  for (let i = 0; i < results.length; i++) {
+    const item = results[i];
+    const titleKey = normalizeTitleKey(item.title || "");
+    if (titleKey.length >= 18 && seenTitleKeys.has(titleKey)) {
+      continue; // Deduplicate syndicated copycat headline
+    }
+    if (titleKey.length >= 18) seenTitleKeys.add(titleKey);
+
+    const hay = `${item.title} ${item.url} ${item.snippet}`.toLowerCase();
+    const titleLow = (item.title || "").toLowerCase();
+    let score = Math.max(0, 12 - i * 0.45);
+
+    // Exact code / error / version boost
+    for (const code of exactCodes) {
+      if (hay.includes(code)) score += 6.5;
+    }
+    // Conceptual token coverage
+    let matched = 0;
+    for (const tok of tokens) {
+      if (titleLow.includes(tok)) {
+        score += 2.6;
+        matched += 1;
+      } else if (hay.includes(tok)) {
+        score += 1.2;
+        matched += 1;
+      }
+    }
+    if (tokens.length > 0) {
+      score += (matched / tokens.length) * 4;
+    }
+    // Boost official docs / primary engineering domains
+    if (/(?:docs\.|developer\.|github\.com|arxiv\.org|rfc-editor\.org|mdn|\.gov\b|\.edu\b)/i.test(item.url)) {
+      score += 2.5;
+    }
+    scored.push({ item, score, origIdx: i });
+  }
+
+  return scored
+    .sort((a, b) => b.score - a.score || a.origIdx - b.origIdx)
+    .slice(0, limit)
+    .map((s) => s.item);
+}

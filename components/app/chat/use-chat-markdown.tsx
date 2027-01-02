@@ -2,7 +2,7 @@
 
 import * as React from "react";
 import { cn } from "@/lib/utils";
-import { isExternalHttpUrl } from "@/lib/url-citation";
+import { extractCleanHostname, isExternalHttpUrl, shouldRenderAsCitationPill } from "@/lib/url-citation";
 import { CodeBlock } from "./chat-code-block";
 import { getFileExtensionBadge } from "./file-extension-badge";
 import { groupInlineCitations, InlineUrlPill } from "./markdown-citations";
@@ -71,7 +71,21 @@ export function useChatMarkdown(attachQuotedSnippet: (text: string) => void, onO
         }
 
         if (isExternalHttpUrl(hrefStr)) {
-          return <InlineUrlPill href={hrefStr} text={labelStr} />;
+          if (shouldRenderAsCitationPill(hrefStr, labelStr)) {
+            return <InlineUrlPill href={hrefStr} text={labelStr} />;
+          }
+          const hostTitle = extractCleanHostname(hrefStr);
+          return (
+            <a
+              href={hrefStr}
+              target="_blank"
+              rel="noopener noreferrer"
+              title={hostTitle ? `${labelStr} (${hostTitle})` : hrefStr}
+              className="text-[#4366A8] underline decoration-[#4366A8]/30 underline-offset-3 hover:decoration-[#4366A8] dark:text-[#96B4E3] dark:decoration-[#96B4E3]/35 dark:hover:decoration-[#96B4E3]"
+            >
+              {children}
+            </a>
+          );
         }
 
         return (

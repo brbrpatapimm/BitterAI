@@ -26,6 +26,8 @@ const toolLabels = new Map([
   ["rollback_checkpoint", "Rolling back checkpoint"],
   ["web_search", "Searching the web"],
   ["scrape_url", "Scraping webpage"],
+  ["crawl_site", "Crawling site pages"],
+  ["virtual_browser", "Using Built-in Browser"],
   ["inspect_image", "Analyzing image"],
   ["read_skill", "Reading skill"],
   ["save_memory", "Saving to memory"],
@@ -66,6 +68,19 @@ export function createProgressEvents(effects: ChatStreamEffects, run: StreamRun)
           ? `${payload.count} files`
           : undefined;
 
+      const rawStatus = typeof payload.status === "string" ? payload.status : "";
+      const isBlocked = payload.blocked === true || rawStatus === "blocked";
+      const isError = rawStatus === "error";
+      const stepStatus: "complete" | "error" | "canceled" = isBlocked
+        ? "canceled"
+        : isError
+          ? "error"
+          : "complete";
+      const stepError =
+        typeof payload.error === "string" && payload.error.trim()
+          ? payload.error.trim()
+          : undefined;
+
       updateConvStream(run.streamKey, (cur) => ({
         ...cur,
         steps: [
@@ -75,6 +90,8 @@ export function createProgressEvents(effects: ChatStreamEffects, run: StreamRun)
             name: stepName,
             label: stepLabel,
             detail,
+            status: stepStatus,
+            ...(stepError ? { error: stepError } : {}),
           },
         ],
       }));

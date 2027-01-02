@@ -317,3 +317,8 @@ export function buildRecursiveFollowUpQueries(
 
   return candidates.filter((q) => !existing.has(q.toLowerCase().trim())).slice(0, 2);
 }
+
+export {
+  isPrimarySourceUrl,
+  decomposeResearchSubQuestions,
+} from "./subquestions";

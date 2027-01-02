@@ -43,6 +43,27 @@ export function isExternalHttpUrl(href: string): boolean {
   return /^https?:\/\//i.test((href || "").trim());
 }
 
+/**
+ * Returns true when an external markdown link `[label](href)` should collapse into
+ * a compact U9 domain citation pill (e.g. `[1](url)`, `[wispbyte.com](url)`, `[https://...](url)`),
+ * and false when `label` is descriptive prose (e.g. `[Console SuperBot](url)`) that should
+ * keep its human-readable label intact.
+ */
+export function shouldRenderAsCitationPill(href: string, label?: string): boolean {
+  const trimmed = (label || "").trim();
+  if (!trimmed) return true;
+  if (/^\[?\^?\d+\]?$/.test(trimmed)) return true;
+  if (/^(?:source|link|ref|citation|sumber)$/i.test(trimmed)) return true;
+  if (/^(?:https?:\/\/|www\.)/i.test(trimmed)) return true;
+  const lower = trimmed.toLowerCase();
+  const host = extractCleanHostname(href);
+  const shortLabel = extractShortDomainLabel(href);
+  if (lower === host || lower === shortLabel || lower === `www.${host}`) return true;
+  // Bare domain-like label without spaces (e.g. "docs.github.com", "en.wikipedia.org")
+  if (!/\s/.test(trimmed) && /^[a-z0-9.-]+\.[a-z]{2,}$/i.test(trimmed)) return true;
+  return false;
+}
+
 export function extractCleanHostname(href: string): string {
   try {
     const u = new URL(href.trim());

@@ -7,6 +7,16 @@ const SENSITIVE_ELEMENT_RE =
 const SENSITIVE_SCRIPT_RE =
   /\b(checkout|purchase|placeOrder|transferMoney|confirmPayment|deleteAccount|removeAccount|signOut|logOut|bayar|hapusPermanen)\b|\.(submit)\s*\(/i;
 
+const SCRIPT_MUTATION_OR_NAV_RE =
+  /\.(?:click|submit|requestSubmit|dispatchEvent|remove|replaceWith)\s*\(|\bfetch\s*\(|\bXMLHttpRequest\b|\bnavigator\.sendBeacon\b|\b(?:window\.)?open\s*\(|\blocation\.(?:href|assign|replace)\s*=|\.(?:value|checked|selectedIndex|innerHTML|outerHTML)\s*=/i;
+
+export function isSensitiveBrowserScript(script: string): boolean {
+  if (!script || !SENSITIVE_SCRIPT_RE.test(script)) return false;
+  // Read-only DOM inspection scripts mentioning words like "checkout" (e.g. verifying checkout wasn't triggered) are safe
+  if (!SCRIPT_MUTATION_OR_NAV_RE.test(script)) return false;
+  return true;
+}
+
 const SENSITIVE_KEY_RE = /\b(alt\+f4|ctrl\+alt\+del|win\+l)\b/i;
 const SENSITIVE_LAUNCH_RE = /\b(format|diskpart|regedit|shutdown|bcdedit|cipher)\b/i;
 
@@ -58,7 +68,7 @@ function evaluateBatchSafety(params: ControlAppParams): AppControlSafetyVerdict 
         reason: `Batch contains a sensitive action on "${s.elementName}" and requires your confirmation.`,
       };
     }
-    if (s.script && SENSITIVE_SCRIPT_RE.test(s.script)) {
+    if (s.script && isSensitiveBrowserScript(s.script)) {
       return {
         sensitive: true,
         reason:
@@ -102,7 +112,7 @@ function evaluateElementAndScriptSafety(params: ControlAppParams): AppControlSaf
       reason: `Interacting with sensitive control "${params.elementName}" requires your confirmation.`,
     };
   }
-  if (params.action === "eval_js" && params.script && SENSITIVE_SCRIPT_RE.test(params.script)) {
+  if (params.action === "eval_js" && params.script && isSensitiveBrowserScript(params.script)) {
     return {
       sensitive: true,
       reason: "This browser script appears to submit, pay, or delete data and requires your confirmation.",

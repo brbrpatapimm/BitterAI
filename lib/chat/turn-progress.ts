@@ -18,6 +18,7 @@ export interface TurnRunProgress {
   stepsExecutedInRound: number;
   toolCallsExecutedInRound: number;
   lastStepText: string;
+  lastStepRawText: string;
   emittedInteractiveAskUser: boolean;
   emittedInteractivePlan: boolean;
   passiveDeferralNudged: boolean;
@@ -35,12 +36,14 @@ export interface TurnRunProgress {
 
 export interface TurnStepProgress {
   stepText: string;
+  stepRawText: string;
   stepAcpNativeToolRejected: boolean;
   completionOk: boolean;
   lastErr: unknown;
   omitToolsForRetry: boolean;
   omitReasoningForRetry: boolean;
   coreToolsOnlyRetry: boolean;
+  forceFreshSessionForRetry: boolean;
   stepVerifyRan: boolean;
   stepVerifyFailed: boolean;
   stepVerifyErrText: string;
@@ -68,6 +71,7 @@ export function createTurnRunProgress(pendingUserInsert: Promise<void> | null): 
     stepsExecutedInRound: 0,
     toolCallsExecutedInRound: 0,
     lastStepText: "",
+    lastStepRawText: "",
     emittedInteractiveAskUser: false,
     emittedInteractivePlan: false,
     passiveDeferralNudged: false,
@@ -87,12 +91,14 @@ export function createTurnRunProgress(pendingUserInsert: Promise<void> | null): 
 export function createTurnStepProgress(isFinalWrapUpStep: boolean): TurnStepProgress {
   return {
     stepText: "",
+    stepRawText: "",
     stepAcpNativeToolRejected: false,
     completionOk: false,
     lastErr: null,
     omitToolsForRetry: isFinalWrapUpStep,
     omitReasoningForRetry: false,
     coreToolsOnlyRetry: false,
+    forceFreshSessionForRetry: false,
     stepVerifyRan: false,
     stepVerifyFailed: false,
     stepVerifyErrText: "",
