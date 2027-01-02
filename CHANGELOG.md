@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.16.0-beta.39] - 2027-01-02
+
+### Added
+- Native Tauri v2 embedded Built-in Browser (`src-tauri/src/embedded_browser.rs`, `lib/browser/`, `components/app/virtual-browser/`) with Shadow DOM AI cursor & click ripple, 1-click Brave/Chrome cookie sync, dual-stack IPv4/IPv6 CDP normalization, autonomous `wait_for`, `batch_inspect_urls`, `BrowserActivityPill`, Blood Browser scraper, and strict isolation from the user's OS mouse and external browser (#218, #219).
+- Reasoning & web stack upgrades: TurnFocus resolver, Unified Memory Fabric, Web Quality Gate, HTTP Conditional Cache, resumable delta `crawl_site`, Reasoning Engine + Cross-Family Critic, shared parent/sub-agent Web Taint Guard, and golden reasoning/scorecard evaluation suites (#219).
+- Interactive Appearance RGB surface customization (`surface-palette-popover.tsx`, `surface-color-picker.tsx`), refined chat output & screenshot cards, left-aligned soft-gray scroll indicators, and the Graphite Monolith landing page + `/docs` portal hub (#219).
+
+### Fixed
+- Preserved all 3+ attached chat images in chronological order (ACP cap 2 -> 6, local cache manifest in `.bitter-ai/attachments/`, and `inspect_image` attachment fallback + native vision fast-path) so Photo #1 is never dropped (#219).
+- Eliminated `<--GOAL` / `<!-- GOAL_*` sentinel leaks across 3 layers: live `StreamSanitizer` holdback/stripping (preserving `/goal` detection via `lastStepRawText`), broadened `stripGoalSentinels`, and Markdown UI fallback (#219).
+- Hardened XML tool-call parsing for hallucinated `</parameter_*>` closers, `<value>...</value>` envelopes, self-closing `value="..."` attributes, `parseLenientJson` unwrapping in parallel handlers, and `manage_memory` parameter aliases (#219).
+- Fixed long-horizon harness reliability: failed edit rollback in `file_churn`, explicit rewrite support on read large files, 24K `read_file` ACP delta cap, 270s `next build`/`tauri:build` adaptive timeout, 1800ms WMI orphan-reap cap, 30-min MCP unavailable circuit-breaker + directory hiding, `schedule_automation` consent gate, `web_taint_guard` precision for loopback GET / `Test-Path` / explicit user `git push`, local session title sync with DB/renames, and `Verified` badge honesty (#219).
+
 ## [0.16.0-beta.38] - 2026-12-29
 
 ### Changed
